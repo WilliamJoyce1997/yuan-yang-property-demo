@@ -1,0 +1,94 @@
+import { defineStore } from 'pinia'
+import { ref, computed, shallowRef } from 'vue'
+import { roles, type Role, type DB, byId } from '../shared/domain'
+import { seed, version } from '../mock/seed'
+import { execute, type Command } from '../mock/actions'
+import { scope } from '../mock/scope'
+import { clear, createStore } from 'idb-keyval'
+let photoStore: ReturnType<typeof createStore> | undefined
+export const pictures = () => (photoStore ??= createStore('yy-property-images', 'photos'))
+const key = 'yy-demo-data-v' + version
+export const useApp = defineStore('demo', () => {
+  const role = ref<Role>(roles[0]),
+    logged = ref(false),
+    toast = ref(''),
+    now = ref(Date.now())
+  let timer: number
+  function say(t: string) {
+    toast.value = t
+    clearTimeout(timer)
+    timer = window.setTimeout(() => (toast.value = ''), 2700)
+  }
+  const db = shallowRef<DB>(seed())
+  try {
+    const saved = localStorage.getItem(key)
+    if (saved) {
+      const d = JSON.parse(saved)
+      if (d.version === version && d.assets?.length && d.bills) db.value = d
+    } else localStorage.setItem(key, JSON.stringify(db.value))
+    const r = sessionStorage.getItem('yy-role') as Role
+    if (roles.includes(r)) {
+      role.value = r
+      logged.value = true
+    }
+  } catch {
+    say('浏览器存储不可用，请检查站点设置')
+  }
+  const v = computed(() => scope(db.value, role.value))
+  function login(r: Role) {
+    if (!roles.includes(r)) return
+    role.value = r
+    logged.value = true
+    try {
+      sessionStorage.setItem('yy-role', r)
+    } catch {
+      say('身份仅在当前页面有效')
+    }
+  }
+  function save(d: DB) {
+    localStorage.setItem(key, JSON.stringify(d))
+    db.value = d
+    now.value = Date.now()
+  }
+  function run(c: Command, quiet = false) {
+    try {
+      if (!logged.value) return
+      const saved = localStorage.getItem(key)
+      if (saved && saved !== JSON.stringify(db.value)) {
+        db.value = JSON.parse(saved)
+        say('数据已变化，请重新核对')
+        return
+      }
+      const { d, id, result } = execute(db.value, role.value, c)
+      save(d)
+      if (!quiet) say(result)
+      return { id, result }
+    } catch (e) {
+      say(e instanceof DOMException ? '存储失败，请检查浏览器空间' : (e as Error).message)
+    }
+  }
+  window.addEventListener('storage', (e) => {
+    if (e.key === key && e.newValue) location.reload()
+  })
+  async function reset() {
+    try {
+      save(seed())
+      await clear(pictures())
+      say('已恢复初始演示数据')
+    } catch {
+      say('请检查本地存储权限')
+    }
+  }
+  const prompt = ref<{ text: string; ok: () => void }>()
+  function ask(text: string, ok: () => void) {
+    prompt.value = { text, ok }
+  }
+  function addr(id: string) {
+    const a = v.value.addresses.find((x) => x.id === id)
+    return a ? a.estate + ' ' + a.building + a.room : '暂无绑定房屋'
+  }
+  function person(id: string) {
+    return byId(v.value.people, id)?.name
+  }
+  return { role, logged, login, run, v, reset, say, toast, ask, prompt, addr, person, now }
+})
