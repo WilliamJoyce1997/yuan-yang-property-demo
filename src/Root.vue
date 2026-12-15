@@ -12,8 +12,12 @@ watch(
   () => app.externalRevision,
   () => {
     const entity = route.meta.entity as
-      'bills' | 'assets' | 'visits' | 'messages' | 'jobs' | 'notices' | undefined
-    if (!pc.value && entity && !app.v[entity].some((x) => x.id === route.params.id)) {
+      'bills' | 'assets' | 'visits' | 'messages' | 'jobs' | 'notices' | 'grids' | 'devices' | undefined
+    if (
+      !pc.value &&
+      ((entity && !app.v[entity].some((x) => x.id === route.params.id)) ||
+        (route.query.grid && !app.v.grids.some((g) => g.id === route.query.grid)))
+    ) {
       app.say('该记录已更新或不再可见')
       router.replace(home())
     }

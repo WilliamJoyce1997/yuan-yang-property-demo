@@ -9,6 +9,9 @@ import Icon from '../components/Icon.vue'
 
 import Banner from '../components/Banner.vue'
 
+import { grantState } from '../../mock/grid'
+import { useGrid } from '../grid'
+const { url } = useGrid()
 const s = useApp(),
   route = useRoute(),
   id = String(route.params.id)
@@ -46,6 +49,9 @@ async function copy() {
           ['联系电话', mask(v.phone)],
           ['到访房屋', s.addr(v.a)],
           ['通行门区', v.gate],
+          ['模拟设备', s.v.devices.find((u) => u.gate === v?.gate)?.name],
+          ['凭证签发', v.code ? '已生成' : '未签发'],
+          ['门禁授权', state === '已过期' ? state : grantState(v)],
           ['有效时间', stamp(v.start) + ' 至 ' + stamp(v.end).slice(11)],
           ['事由', v.reason],
           ['通行方式', v.method],
@@ -68,6 +74,12 @@ async function copy() {
       ><button v-else class="outline" @click="copy">复制密码</button
       ><button class="primary" @click="share = true"><Icon name="Share2" />模拟分享</button>
     </div>
+    <section v-if="state === '异常'" class="stack">
+      <b class="orange">设备授权未生效，请联系管理人员核查</b
+      ><button v-if="s.v.admin && v.code" class="primary" @click="s.run({ op: '重试授权', id })">
+        重新模拟授权
+      </button>
+    </section>
     <section v-if="s.v.admin && state === '待审核'" class="row">
       <button class="danger" @click="s.ask('确定拒绝这次申请？', () => s.run({ op: '拒绝预约', id }))">
         拒绝申请</button
@@ -75,11 +87,11 @@ async function copy() {
     </section>
     <div class="tip">仅限本次演示，有效期内可核验一次。更换通行方式请撤销后重新预约。</div>
     <section>
-      <button v-if="s.v.admin && v.code" class="line blue" @click="go('/verify?id=' + id)">
+      <button v-if="s.v.admin && v.code" class="line blue" @click="go(url('/verify?id=' + id))">
         模拟设备核验<Icon name="ChevronRight" /></button
-      ><button class="line" @click="go('/logs?id=' + id)">
+      ><button class="line" @click="go(url('/logs?id=' + id))">
         本次通行记录<Icon name="ChevronRight" /></button
-      ><button class="line" @click="go('/visits')">全部访客预约<Icon name="ChevronRight" /></button
+      ><button class="line" @click="go(url('/visits'))">全部访客预约<Icon name="ChevronRight" /></button
       ><button
         class="line red"
         v-if="active || ['待审核', '异常'].includes(state)"

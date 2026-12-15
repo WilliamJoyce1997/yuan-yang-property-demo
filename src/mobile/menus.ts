@@ -30,6 +30,10 @@ export const serviceGroups: [string, string[][]][] = [
   ],
 ]
 export const adminMenu = [
+  ['MapPinned', '网格管理', '责任范围', '/grids', 'green'],
+  ['PenLine', '问题上报', '登记巡查', '/report'],
+  ['ListChecks', '问题台账', '核查协调', '/issues', 'orange'],
+  ['DoorOpen', '门禁设备', '状态与故障', '/devices', 'green'],
   ['House', '房屋管理', '房屋信息维护', '/assets'],
   ['Users', '住户管理', '住户与绑定', '/people', 'green'],
   ['Coins', '缴费管理', '账单查询', '/fees'],

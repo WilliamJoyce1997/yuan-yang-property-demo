@@ -18,7 +18,10 @@ import {
   money,
 } from '../shared/domain'
 import { scope, sum } from './scope'
+import type { Report, DeviceState, Visit } from '../shared/domain'
+import { categories, deviceFor, grant, inspect, linkRepair, track, completeSnapshot } from './grid'
 type JobAction =
+  | '管理确认'
   | '受理'
   | '派单'
   | '改派'
@@ -44,6 +47,11 @@ export type Command =
         | '撤销预约'
       id: string
     }
+  | { op: '线下收款'; id: string; amount: number; channel: string; receipt: string; remark: string }
+  | { op: '问题登记'; data: Report }
+  | { op: '转维修' | '上报乡镇' | '处理完成'; id: string; text?: string }
+  | { op: '设备状态'; id: string; state: DeviceState }
+  | { op: '重试授权'; id: string }
   | { op: '审核模式'; enabled: boolean }
   | { op: '支付'; ids: string[]; outcome: '成功' | '取消' | '失败' }
   | { op: '催缴'; ids: string[]; result: string; next: string }
@@ -73,7 +81,7 @@ function activeCode(d: DB, method: string) {
 }
 // Mutate a private draft only. A failed check discards the entire transaction.
 export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
-  const d: DB = JSON.parse(JSON.stringify(original)),
+  const d: DB = completeSnapshot(JSON.parse(JSON.stringify(original))),
     v = scope(d, r),
     time = stamp(now)
   const { me, resident, admin, provider } = v
@@ -82,16 +90,151 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
   function notify(receiver: string, type: string, title: string, text: string, path: string, a: string) {
     d.messages.unshift({ id: uid('M'), receiver, type, title, text, time, path, a, read: false })
   }
-  function managers(type: string, title: string, path: string, a: string) {
+  function managers(type: string, title: string, path: string, a: string, location?: string) {
     const asset = requireId(d.assets, a)
     for (const u of d.users.filter(
       (u) =>
-        (u.role === roles[1] && u.zone === asset.community) ||
+        (u.role === roles[1] &&
+          u.zone === asset.community &&
+          (d.gridMembers?.[asset.grid!]?.includes(u.id) ?? true)) ||
         (u.role === roles[2] && u.zone === asset.town),
     ))
-      notify(u.id, type, title, asset.estate + ' ' + asset.building + asset.room, path, a)
+      notify(u.id, type, title, location || asset.estate + ' ' + asset.building + asset.room, path, a)
   }
+  function revoke(x: Visit) {
+    x.status = '已撤销'
+    x.grant = '已撤销'
+    if (x.code)
+      (d.grants ??= []).unshift({
+        visit: x.id,
+        device: x.device || v.devices.find((u) => u.gate === x.gate)?.id || '',
+        time,
+        result: '已撤销',
+      })
+  }
+  const mobileManager = r === roles[1] || r === roles[2]
   switch (c.op) {
+    case '线下收款': {
+      check(r === roles[2], '仅乡镇负责人可登记')
+      const b = requireId(v.bills, id)
+      check(!b.paid && !b.hold && b.amount === c.amount, '已收款、待核查或金额已变更')
+      check(
+        ['现金', '银行转账'].includes(c.channel) && c.receipt.trim() && c.remark.trim(),
+        '请填写渠道、凭据编号和备注',
+      )
+      check(!d.payments.some((p) => p.receipt === c.receipt.trim()), '凭据编号已登记')
+      b.paid = time
+      d.payments.unshift({
+        id: uid('ZF'),
+        ids: [b.id],
+        a: b.a,
+        user: b.user,
+        time,
+        amount: b.amount,
+        channel: '线下·' + c.channel,
+        collector: me.name,
+        receipt: c.receipt.trim(),
+        remark: c.remark.trim(),
+      })
+      for (const n of d.reminders.filter((n) => n.bill === id)) {
+        n.result = '已缴费销项'
+        n.next = ''
+      }
+      notify(b.user, '缴费提醒', '线下收款已登记', money(b.amount) + ' 已核销', '/payments', b.a)
+      result = '模拟收款登记成功'
+      break
+    }
+    case '问题登记': {
+      check(mobileManager)
+      const x = c.data,
+        a = requireId(v.assets, x.a)
+      check(
+        categories.includes(x.category) &&
+          ['普通', '紧急'].includes(x.urgency) &&
+          x.reason.trim() &&
+          x.reason.length <= 300 &&
+          x.photos.length <= 3,
+        '请核对描述、类别、紧急程度和照片',
+      )
+      check(
+        x.location.length <= 150 &&
+          (!x.location ||
+            (x.location.startsWith(a.estate + ' · ') && x.location.slice(a.estate.length + 3).trim())),
+        '公共区域与所选物业不符',
+      )
+      if (x.device)
+        check(requireId(v.devices, x.device).estate === a.estate && x.category === '门禁设备故障')
+      check(
+        !d.issues.some(
+          (i) =>
+            i.a === a.id && i.reason === x.reason && i.state !== '已解决' && i.location === x.location,
+        ),
+        '已有相同问题正在处理',
+      )
+      id = uid('WT')
+      d.issues.unshift({
+        id,
+        a: a.id,
+        reason: x.reason,
+        urgency: x.urgency,
+        category: x.category,
+        photos: [...x.photos],
+        location: x.location,
+        device: x.device,
+        time,
+        state: '待复核',
+        reply: '',
+        source: r,
+        author: me.name,
+        trail: [{ by: me.name, action: '登记', note: x.category, time }],
+      })
+      managers('系统消息', '新问题待处理', '/issues?id=' + id, x.a, x.location)
+      result = '问题已登记'
+      break
+    }
+    case '转维修':
+    case '上报乡镇':
+    case '处理完成': {
+      check(mobileManager)
+      const x = requireId(v.issues, id)
+      check(
+        !x.job &&
+          (x.state === '待复核' || (r === roles[2] && ['待乡镇处理', '已复核待协调'].includes(x.state))),
+        '事项已流转，请由当前责任人处理',
+      )
+      if (c.op === '转维修') {
+        id = uid('BX')
+        d.jobs.unshift(linkRepair(x, r, me, id, time))
+        managers('报修消息', '管理巡查工单待受理', '/job/' + id, x.a, x.location)
+        result = '已转维修工单'
+      } else {
+        check(c.text?.trim(), '请填写处理或上报意见')
+        if (c.op === '上报乡镇') {
+          check(r === roles[1])
+          x.state = '待乡镇处理'
+          managers('系统消息', '社区上报待协调', '/issues?id=' + x.id, x.a, x.location)
+        } else x.state = '已解决'
+        x.reply = c.text!
+        track(x, me.name, time, c.op, x.reply)
+      }
+      break
+    }
+    case '设备状态': {
+      check(mobileManager && ['在线', '离线', '异常'].includes(c.state))
+      const u = requireId(v.devices, id)
+      ;(d.equipment ??= {})[id] = { state: c.state, last: c.state === '在线' ? time : u.last }
+      result = '模拟设备已切换为' + c.state
+      break
+    }
+    case '重试授权': {
+      check(mobileManager)
+      const x = requireId(v.visits, id)
+      check(x.status === '异常' && x.code && x.end > now, '凭证不可重新授权')
+      const u = deviceFor(v.devices, requireId(v.assets, x.a))
+      result = grant(d, x, u, time)
+      notify(x.user, '访客消息', '模拟门禁' + result, x.name, '/pass/' + id, x.a)
+      break
+    }
     case '阅读':
       requireId(v.messages, id).read = true
       break
@@ -117,7 +260,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         for (const x of v.visits.filter(
           (x) => x.a === a.id && ['已授权', '待审核', '异常'].includes(x.status) && x.end > now,
         ))
-          x.status = '已撤销'
+          revoke(x)
         if (d.current === a.id) d.current = v.assets.find((o) => o.id !== a.id)?.id || ''
       } else {
         check(admin && a.owner === b.user && b.state === '待核验')
@@ -143,6 +286,9 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
       else {
         d.issues.unshift({
           id: uid('EX'),
+          author: me.name,
+          source: r,
+          category: c.op === '争议' ? '收费信息异常' : '物业资产信息异常',
           a,
           reason: (c.op === '争议' ? id + ' 账单争议 · ' : '') + c.text,
           time,
@@ -157,7 +303,12 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
     case '复核': {
       check(r === roles[2] && c.text.trim(), '请填写核查意见')
       const x = requireId(v.issues, id)
-      check(x.state === '待复核' || (c.op === '上报' && x.state === '已复核待协调'))
+      check(
+        !x.job &&
+          (['待复核', '待乡镇处理'].includes(x.state) ||
+            (c.op === '上报' && x.state === '已复核待协调')),
+      )
+      track(x, me.name, time, c.op, c.text)
       x.state = c.op === '上报' ? '已上报县级' : '已复核待协调'
       x.reply = c.text
       break
@@ -254,21 +405,26 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         ),
         '该访客在此时段已预约，请先撤销原预约',
       )
+      const device = deviceFor(v.devices, a)
+      check(device.methods.includes(x.method), '当前设备不支持该通行方式')
       id = uid('FK')
       d.visits.unshift({
         ...x,
         id,
         time,
         user: me.id,
-        gate: a.estate + '南门',
+        gate: device.gate,
+        device: device.id,
+        grant: '待授权',
         status: d.review ? '待审核' : '已授权',
         code: d.review ? '' : activeCode(d, x.method),
       })
+      if (!d.review) result = grant(d, d.visits[0], device, time)
       if (d.review) managers('访客消息', '访客申请待审核', '/pass/' + id, a.id)
       notify(
         me.id,
         '访客消息',
-        d.review ? '预约待审核' : '通行凭证已签发',
+        d.review ? '预约待审核' : '模拟门禁' + result,
         x.name + ' · ' + x.reason,
         '/pass/' + id,
         a.id,
@@ -281,12 +437,12 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
       const x = requireId(v.visits, id)
       if (c.op === '撤销预约') {
         check((resident || admin) && x.end > now && ['待审核', '已授权', '异常'].includes(x.status))
-        x.status = '已撤销'
+        revoke(x)
       } else {
         check(admin && visitState(x, now) === '待审核')
         if (c.op === '通过预约') {
           x.code = activeCode(d, x.method)
-          x.status = '已授权'
+          result = grant(d, x, deviceFor(v.devices, requireId(v.assets, x.a)), time)
         } else x.status = '审核拒绝'
       }
       notify(x.user, '访客消息', '访客申请' + x.status, x.name + ' · ' + x.reason, '/pass/' + id, x.a)
@@ -297,21 +453,25 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
       const x = v.visits.find((x) => x.code === c.code.trim())
       const gateAsset = v.assets.find((a) => a.estate + '南门' === c.gate)
       check(gateAsset, '请选择辖区门区')
-      result = !x
-        ? '无效凭证'
-        : visitState(x, now) !== '生效及可核验'
-          ? visitState(x, now)
-          : x.gate !== c.gate
-            ? '门区不匹配'
-            : c.fault
-              ? '通信异常'
-              : '核验通过'
+      const device = deviceFor(v.devices, gateAsset)
+      result = inspect(x, device, now, c.fault)
+      if (device.state === '在线' && !c.fault)
+        (d.equipment ??= {})[device.id] = { state: '在线', last: time }
       id = x?.id || ''
       if (x && (result === '核验通过' || result === '通信异常')) {
-        x.status = c.fault ? '异常' : '已使用'
+        x.status = result === '通信异常' ? '异常' : '已使用'
+        x.grant = result === '通信异常' ? '授权失败' : '已使用'
         notify(x.user, '访客消息', result, x.name + ' · ' + c.gate, '/pass/' + id, x.a)
       }
-      d.logs.unshift({ id: uid(), visit: id, a: x?.a || gateAsset.id, gate: c.gate, result, time })
+      d.logs.unshift({
+        id: uid(),
+        device: device.id,
+        visit: id,
+        a: x?.a || gateAsset.id,
+        gate: c.gate,
+        result,
+        time,
+      })
       break
     }
     case '报修': {
@@ -420,12 +580,18 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         case '未解决':
         case '审核退回':
           check(
-            (act === '未解决' ? resident && from === '待确认' : admin && from === '待审核') && note,
+            (act === '未解决'
+              ? (j.issue ? mobileManager : resident) && from === '待确认'
+              : admin && from === '待审核') && note,
             '请填写退回原因',
           )
           to = '处理中'
           j.after = []
           j.result = ''
+          break
+        case '管理确认':
+          check(mobileManager && j.issue && from === '待确认')
+          to = '已完成'
           break
         case '确认评价':
           check(
@@ -445,6 +611,12 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
           throw Error('不支持该操作')
       }
       j.stage = to
+      if (j.issue) {
+        const issue = requireId(d.issues, j.issue)
+        issue.state = to === '已完成' ? '已解决' : '维修中'
+        issue.reply = to === '已完成' ? j.result : to
+        track(issue, me.name, time, action, note || to)
+      }
       j.history.push({
         from,
         to,
@@ -456,7 +628,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
       })
       for (const u of [j.user, j.provider].filter(Boolean))
         notify(u, '报修消息', '工单' + action, j.kind + ' · ' + to, '/job/' + id, j.a)
-      if (!admin) managers('报修消息', '工单' + action, '/job/' + id, j.a)
+      if (!admin) managers('报修消息', '工单' + action, '/job/' + id, j.a, j.location)
       break
     }
     case '资质':

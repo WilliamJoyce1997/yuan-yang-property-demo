@@ -11,6 +11,7 @@ import {
   kinds,
   steps,
 } from '../shared/domain'
+import { completeSnapshot } from './grid'
 export const version = 1
 export function seed(now = Date.now()): DB {
   const h = 3600000,
@@ -144,6 +145,7 @@ export function seed(now = Date.now()): DB {
     if (i === 4 || i === 10)
       d.issues.push({
         id: 'EX' + i,
+        category: i === 4 ? '租赁数据异常' : '物业资产信息异常',
         a: id,
         time: ago(i + 1),
         reason: i === 4 ? '租期重叠，请核对来源事件 EV4' : '计费面积与台账有差异',
@@ -230,24 +232,22 @@ export function seed(now = Date.now()): DB {
       result: n >= 4 ? '已更换部件，现场检查通过。' : '',
       rating: n === 6 ? 5 : 0,
       comment: n === 6 ? '服务及时' : '',
-      history: steps
-        .slice(0, n + 1)
-        .map((to, k) => ({
-          from: k ? steps[k - 1] : '',
-          to,
-          time: ago(9 + i - k),
-          action: ['已提交', '已受理', '已派单', '已接单', '提交完工', '审核通过', '确认完成'][k],
-          note: [
-            '群众已提交报修申请',
-            '社区已核对现场信息',
-            '已派给云梯维修服务中心',
-            '李师傅已接单',
-            '维修结果已提交',
-            '管理员通过完工审核',
-            '群众确认已解决',
-          ][k],
-          by: roles[[0, 1, 1, 3, 3, 1, 0][k]],
-        })),
+      history: steps.slice(0, n + 1).map((to, k) => ({
+        from: k ? steps[k - 1] : '',
+        to,
+        time: ago(9 + i - k),
+        action: ['已提交', '已受理', '已派单', '已接单', '提交完工', '审核通过', '确认完成'][k],
+        note: [
+          '群众已提交报修申请',
+          '社区已核对现场信息',
+          '已派给云梯维修服务中心',
+          '李师傅已接单',
+          '维修结果已提交',
+          '管理员通过完工审核',
+          '群众确认已解决',
+        ][k],
+        by: roles[[0, 1, 1, 3, 3, 1, 0][k]],
+      })),
     }
     d.jobs.push(job)
   })
@@ -315,5 +315,5 @@ export function seed(now = Date.now()): DB {
     read: i > 1,
     a: i === 2 ? '' : 'A01',
   }))
-  return d
+  return completeSnapshot(d)
 }

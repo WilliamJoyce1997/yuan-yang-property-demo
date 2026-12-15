@@ -10,23 +10,30 @@ import Icon from '../components/Icon.vue'
 import Tag from '../components/Tag.vue'
 import Banner from '../components/Banner.vue'
 
+import GridPicker from '../components/GridPicker.vue'
+import { useGrid } from '../grid'
+const { part, url } = useGrid()
 const s = useApp(),
   route = useRoute(),
   page = route.name
 const query = ref(''),
   estate = ref(''),
   zone = ref(''),
-  filter = ref(page === 'collect' ? '逾期' : '全部'),
+  month = ref(String(route.query.month || '')),
+  type = ref(''),
+  filter = ref(String(route.query.status || (page === 'collect' ? '逾期' : '全部'))),
   ids = ref<string[]>([]),
   show = ref(false),
   result = ref('已提醒'),
   next = ref(day(Date.now() + 86400000))
 const filtered = computed(() =>
-  s.v.bills
+  part.value.bills
     .filter((b) => {
       const x = byId(s.v.assets, b.a)!,
         p = byId(s.v.people, b.user)!
       return (
+        (!month.value || b.month === month.value) &&
+        (!type.value || x.type === type.value) &&
         (!zone.value || zone.value === x.community) &&
         (!estate.value || estate.value === x.estate) &&
         [s.addr(x.id), p.name, p.phone].join(' ').includes(query.value.trim()) &&
@@ -44,7 +51,7 @@ const filtered = computed(() =>
 )
 const due = computed(() => filtered.value.filter((b) => !b.paid)),
   options = computed(() => due.value.filter((b) => !b.hold && overdue(b)).map((b) => b.id))
-watch([query, estate, filter, zone], () => (ids.value = []))
+watch([query, estate, filter, zone, month, type], () => (ids.value = []))
 function single(id: string) {
   ids.value = [id]
   show.value = true
@@ -58,6 +65,7 @@ function remind() {
 </script>
 <template>
   <Banner sub="物业缴费 · 统一管理" />
+  <GridPicker />
   <section class="row">
     <div class="metric orange">
       <Icon name="Coins" /><small>待缴户数</small><b>{{ new Set(due.map((x) => x.user)).size }} 户</b>
@@ -71,13 +79,22 @@ function remind() {
     <div class="row">
       <select v-model="zone" v-if="s.role === roles[2]">
         <option value="">全部社区</option>
-        <option v-for="z in new Set(s.v.assets.map((a) => a.community))">{{ z }}</option></select
+        <option v-for="z in new Set(part.assets.map((a) => a.community))">{{ z }}</option></select
       ><select v-model="estate">
         <option value="">全部小区</option>
-        <option v-for="x in new Set(s.v.assets.map((a) => a.estate))">{{ x }}</option></select
+        <option v-for="x in new Set(part.assets.map((a) => a.estate))">{{ x }}</option></select
       ><select v-model="filter">
         <option v-for="x in ['全部', '待缴', '已缴', '逾期', '待核查']">{{ x }}</option>
       </select>
+    </div>
+    <div class="row">
+      <select v-model="month">
+        <option value="">全部账期</option>
+        <option v-for="t in new Set(part.bills.map((b) => b.month))">{{ t }}</option></select
+      ><select v-model="type">
+        <option value="">全部类型</option>
+        <option v-for="t in new Set(part.assets.map((a) => a.type))">{{ t }}</option></select
+      ><button class="blue" @click="go(url('/receipts'))">收缴台账 ›</button>
     </div>
     <input v-model="query" placeholder="输入住户姓名、房号或联系电话搜索" />
     <label class="between" v-if="options.length"
@@ -93,7 +110,7 @@ function remind() {
     <div class="between">
       <input v-if="options.includes(b.id)" type="checkbox" v-model="ids" :value="b.id" /><button
         class="grow line"
-        @click="go('/bill/' + b.id)"
+        @click="go(url('/bill/' + b.id))"
       >
         <Icon name="UserRound" class="green" /><span
           ><b>{{ s.person(b.user) }}</b
@@ -112,7 +129,7 @@ function remind() {
           @click="single(b.id)"
         >
           催缴提醒</button
-        ><button class="blue" @click="go('/bill/' + b.id)">详情 ›</button>
+        ><button class="blue" @click="go(url('/bill/' + b.id))">详情 ›</button>
       </div>
     </div>
     <small v-if="b.paid">已核销 {{ b.paid }}</small

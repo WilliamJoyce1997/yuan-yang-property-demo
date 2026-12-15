@@ -21,6 +21,9 @@ const m = computed(() => metrics(s.v))
     <div>
       <b>当前角色　<Tag :text="s.role" /></b>
       <p>管理范围　{{ s.v.assets[0]?.town }} · {{ s.v.me.zone }}</p>
+      <button class="blue" @click="go('/grids')">
+        协管 {{ s.v.grids.length }} 个网格 · {{ s.v.me.name }} ›
+      </button>
     </div>
   </section>
   <section>

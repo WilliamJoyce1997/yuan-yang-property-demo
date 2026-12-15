@@ -1,4 +1,5 @@
 import { type DB, type Actor, roles, requireId, isAdmin, overdue, day } from '../shared/domain'
+import { directory } from './grid'
 export function scope(d: DB, r: Actor) {
   const county = r === '总管理员'
   const me = county
@@ -9,14 +10,15 @@ export function scope(d: DB, r: Actor) {
     provider = r === roles[3]
   const bound = (id: string) =>
     d.bindings.some((b) => b.a === id && b.user === me.id && b.state === '已绑定')
-  const assets = d.assets.filter((a) =>
-    resident
-      ? bound(a.id)
-      : r === roles[1]
-        ? a.community === me.zone
-        : r === roles[2]
-          ? a.town === me.zone
-          : county,
+  const catalog = directory(d)
+  const allowed = catalog.grids.filter(
+    (g) =>
+      county ||
+      (r === roles[2] && g.town === me.zone) ||
+      (r === roles[1] && g.community === me.zone && g.members.includes(me.id)),
+  )
+  const assets = catalog.assets.filter((a) =>
+    resident ? bound(a.id) : allowed.some((g) => g.id === a.grid),
   )
   const has = (x: { a: string }) => assets.some((a) => a.id === x.a)
   const mine = (x: { a: string; user: string }) => has(x) && (admin || x.user === me.id)
@@ -35,7 +37,19 @@ export function scope(d: DB, r: Actor) {
       (!m.a || has(m) || (provider && jobs.some((j) => m.path === '/job/' + j.id))) &&
       (!m.path.startsWith('/notice/') || notices.some((n) => m.path === '/notice/' + n.id)),
   )
+  const related = catalog.assets.filter((a) =>
+    provider ? jobs.some((j) => j.a === a.id) : assets.includes(a),
+  )
+  const grids = catalog.grids
+    .filter((g) => related.some((a) => a.grid === g.id))
+    .map((g) => (admin ? g : { ...g, members: [] }))
+  const devices = catalog.devices
+    .filter((dev) => !provider && assets.some((a) => a.estate === dev.estate))
+    .map((dev) => ({ ...dev, grids: dev.grids.filter((id) => grids.some((g) => g.id === id)) }))
   return {
+    grids,
+    devices,
+    grants: d.grants?.filter((g) => visits.some((x) => x.id === g.visit)) || [],
     me,
     admin,
     resident,
@@ -48,13 +62,13 @@ export function scope(d: DB, r: Actor) {
     notices,
     messages,
     addresses: provider
-      ? d.assets
+      ? catalog.assets
           .filter((a) => jobs.some((j) => j.a === a.id))
-          .map(({ id, building, room, estate }) => ({ id, building, room, estate }))
+          .map(({ id, building, room, estate, grid }) => ({ id, building, room, estate, grid }))
       : assets,
     people: d.users.filter((u) => u.id === me.id || (admin && assets.some((a) => a.owner === u.id))),
     candidates: resident
-      ? d.assets
+      ? catalog.assets
           .filter((a) => !a.disabled && a.owner === me.id && !bound(a.id))
           .map(({ id, estate, room, building }) => ({ id, estate, room, building }))
       : [],

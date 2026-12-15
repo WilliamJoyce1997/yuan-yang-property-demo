@@ -18,6 +18,23 @@ const b = computed(() => byId(s.v.bills, id)),
   a = computed(() => byId(s.v.assets, b.value?.a || '')),
   pay = ref(false),
   reason = ref('')
+const channel = ref('现金'),
+  receipt = ref(''),
+  remark = ref(''),
+  showCash = ref(false)
+function record() {
+  const amount = b.value!.amount
+  s.ask('确认已收到 ' + money(amount) + ' 并模拟核销此账单？', () =>
+    s.run({
+      op: '线下收款',
+      id,
+      amount,
+      channel: channel.value,
+      receipt: receipt.value,
+      remark: remark.value,
+    }),
+  )
+}
 </script>
 <template>
   <template v-if="b && a"
@@ -78,6 +95,22 @@ const b = computed(() => byId(s.v.bills, id)),
       </button>
     </div>
     <Pay v-if="pay" :ids="[id]" @close="pay = false" />
+    <section v-if="s.role === '乡镇管理员' && !b.paid && !b.hold" class="stack">
+      <button class="primary" @click="showCash = !showCash">模拟线下收款</button>
+      <template v-if="showCash"
+        ><b>{{ s.v.me.name }} · 全额收款 {{ money(b.amount) }}</b>
+        <select v-model="channel">
+          <option>现金</option>
+          <option>银行转账</option></select
+        ><input v-model.trim="receipt" maxlength="40" placeholder="凭据编号" /><input
+          v-model.trim="remark"
+          maxlength="100"
+          placeholder="收款备注"
+        /><button class="outline" :disabled="!receipt || !remark" @click="record">
+          确认登记
+        </button></template
+      >
+    </section>
     <section v-if="s.v.admin">
       <h3>催缴与核查</h3>
       <p v-for="n in s.v.reminders.filter((x) => x.bill === id)" :key="n.id">

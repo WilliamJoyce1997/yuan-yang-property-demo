@@ -10,6 +10,9 @@ import Icon from '../components/Icon.vue'
 import Tag from '../components/Tag.vue'
 import Banner from '../components/Banner.vue'
 import Tabs from '../components/Tabs.vue'
+import GridPicker from '../components/GridPicker.vue'
+import { useGrid } from '../grid'
+const { part, url, gridOf } = useGrid()
 const s = useApp(),
   route = useRoute(),
   page = route.name
@@ -17,7 +20,7 @@ const work = page === 'provider',
   tab = ref(work ? '待接单' : '全部'),
   zone = ref(''),
   jobs = computed(() =>
-    s.v.jobs.filter(
+    part.value.jobs.filter(
       (j) =>
         (tab.value === '全部' ||
           j.stage === tab.value ||
@@ -29,7 +32,7 @@ const work = page === 'provider',
   )
 </script>
 <template>
-  <Banner :sub="s.v.provider ? '工单处理 · 快速响应' : '维修服务 · 进度跟踪'" />
+  <Banner :sub="s.v.provider ? '工单处理 · 快速响应' : '维修服务 · 进度跟踪'" /><GridPicker />
   <section v-if="work" class="row">
     <button
       class="metric"
@@ -48,7 +51,7 @@ const work = page === 'provider',
   <div class="pad" v-if="s.role === roles[2]">
     <select v-model="zone">
       <option value="">全部社区</option>
-      <option v-for="x in new Set(s.v.assets.map((a) => a.community))">{{ x }}</option>
+      <option v-for="x in new Set(part.assets.map((a) => a.community))">{{ x }}</option>
     </select>
   </div>
   <Tabs
@@ -56,12 +59,17 @@ const work = page === 'provider',
     :items="work ? ['待接单', '处理中', '已完成', '待审核', '待确认', '今日完成'] : ['全部', ...steps]"
   />
   <section v-for="j in jobs" :key="j.id">
-    <button class="line" @click="go('/job/' + j.id)">
+    <button class="line" @click="go(url('/job/' + j.id))">
       <i class="tile green"
         ><Icon :name="['Droplet', 'DoorOpen', 'Building2', 'LayoutGrid'][kinds.indexOf(j.kind)]" /></i
       ><span
         ><b>{{ j.kind }}</b
-        ><small>{{ j.id }}<br />{{ s.addr(j.a) }}</small>
+        ><small
+          >{{ j.id }}<br />{{ j.location || s.addr(j.a)
+          }}<template v-if="!s.v.resident"
+            ><br />{{ j.issue ? '管理巡查' : '群众报修' }} · {{ gridOf(j.a)?.name }}</template
+          ></small
+        >
         <p>{{ j.description }}</p>
         <small>{{ j.history[0].time }}</small></span
       >

@@ -20,7 +20,7 @@ const s = useApp()
       <Menu
         :items="[
           ['UserRoundCheck', '绑定核验', '处理绑定申请', '/bindings'],
-          ['TriangleAlert', '异常复核', '查看同步异常', '/issues', 'orange'],
+          ['ReceiptText', '收缴台账', '缴费与催缴记录', '/receipts', 'green'],
         ]"
       /></section
   ></template>

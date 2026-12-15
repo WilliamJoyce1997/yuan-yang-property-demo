@@ -8,11 +8,14 @@ import { metrics } from '../../mock/scope'
 
 import Banner from '../components/Banner.vue'
 
+import GridPicker from '../components/GridPicker.vue'
+import { useGrid } from '../grid'
+const { part } = useGrid()
 const s = useApp(),
   route = useRoute()
 const zone = ref(String(route.query.zone || '')),
   month = ref(''),
-  m = computed(() => metrics(s.v, zone.value, month.value, s.now))
+  m = computed(() => metrics(part.value, zone.value, month.value, s.now))
 const groups = computed(() => {
   const x = m.value
   return {
@@ -45,20 +48,21 @@ const groups = computed(() => {
 </script>
 <template>
   <Banner :sub="s.v.me.zone + ' · 运营分析'" />
+  <GridPicker />
   <section>
     <div class="row">
       <select v-model="zone">
         <option value="">本辖区全部</option>
-        <option v-for="z in new Set(s.v.assets.map((a) => a.community))">{{ z }}</option></select
+        <option v-for="z in new Set(part.assets.map((a) => a.community))">{{ z }}</option></select
       ><select v-model="month">
         <option value="">全部月份</option>
         <option
           v-for="x in new Set([
             day().slice(0, 7),
-            ...s.v.bills.map((b) => b.month),
-            ...s.v.jobs.map((j) => j.history[0].time.slice(0, 7)),
-            ...s.v.visits.map((v) => v.time.slice(0, 7)),
-            ...s.v.logs.map((l) => l.time.slice(0, 7)),
+            ...part.bills.map((b) => b.month),
+            ...part.jobs.map((j) => j.history[0].time.slice(0, 7)),
+            ...part.visits.map((v) => v.time.slice(0, 7)),
+            ...part.logs.map((l) => l.time.slice(0, 7)),
           ])"
         >
           {{ x }}
@@ -81,7 +85,7 @@ const groups = computed(() => {
     </div>
   </section>
   <div class="tip">
-    按账单所属月份汇总，欠费只含过期未缴，催缴按关联账单统计。访客申请与核验分别按发生月统计。工单按提交月分组，接单率为接单次数除以派单次数（含改派），完成率按已完成单数除以同批工单总数。平均用时取提交至群众确认的已完成样本。资产完整率按房号、关联人、外部编号及两项面积齐备计算。
+    按账单所属月份汇总，欠费只含过期未缴，催缴按关联账单统计。访客申请与核验分别按发生月统计。工单按提交月分组，接单率为接单次数除以派单次数（含改派），完成率按已完成单数除以同批工单总数。平均用时取提交至群众或管理人员确认的已完成样本。资产完整率按房号、关联人、外部编号及两项面积齐备计算。
   </div>
 </template>
 <style scoped>

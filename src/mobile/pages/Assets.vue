@@ -10,6 +10,9 @@ import Icon from '../components/Icon.vue'
 import Tag from '../components/Tag.vue'
 import Banner from '../components/Banner.vue'
 
+import GridPicker from '../components/GridPicker.vue'
+import { useGrid } from '../grid'
+const { part, url, gridOf } = useGrid()
 const s = useApp(),
   route = useRoute(),
   id = String(route.params.id),
@@ -20,12 +23,12 @@ const a = computed(() => byId(s.v.assets, id)),
   status = ref(''),
   estate = ref(''),
   building = ref(''),
-  type = ref(''),
+  type = ref(String(route.query.type || '')),
   zone = ref(''),
   note = ref(a.value?.note || ''),
   issue = ref('')
 const filtered = computed(() =>
-  s.v.assets.filter(
+  part.value.assets.filter(
     (x) =>
       (!type.value || x.type === type.value) &&
       (!zone.value || x.community === zone.value) &&
@@ -35,11 +38,11 @@ const filtered = computed(() =>
       [x.id, s.addr(x.id), s.person(x.owner)].join(' ').includes(query.value.trim()),
   ),
 )
-const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验'))
+const pending = computed(() => part.value.bindings.filter((b) => b.state === '待核验'))
 </script>
 <template>
   <Banner :sub="s.v.admin ? s.v.me.zone + ' · 资产档案' : '我的资产 · 绑定管理'" />
-  <template v-if="page === 'bindings'">
+  <GridPicker v-if="!a" /><template v-if="page === 'bindings'">
     <section v-if="s.v.resident">
       <h3>可申请绑定的资产</h3>
       <p>仅列出演示身份可核验的收费关系，由辖区管理员核实后生效。</p>
@@ -58,7 +61,7 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
     <section>
       <h3>绑定记录 · {{ pending.length }} 笔待核验</h3>
       <div
-        v-for="b in [...s.v.bindings].sort(
+        v-for="b in [...part.bindings].sort(
           (x, y) => Number(y.state === '待核验') - Number(x.state === '待核验'),
         )"
         :key="b.id"
@@ -71,7 +74,7 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
           ><Tag :text="b.state" />
         </div>
         <div v-if="s.v.admin && b.state === '待核验'" class="actions">
-          <button class="outline mini" @click="go('/asset/' + b.a)">查看档案</button
+          <button class="outline mini" @click="go(url('/asset/' + b.a))">查看档案</button
           ><button
             class="danger mini"
             @click="s.ask('确认拒绝本次绑定申请？', () => s.run({ op: '拒绝绑定', id: b.id }))"
@@ -105,6 +108,8 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
         class="kv"
         v-for="[key, val] in [
           ['档案编号', id],
+          ['管理网格', gridOf(a.id)?.name],
+          ['乡镇负责人', gridOf(a.id)?.lead + ' · ' + mask(gridOf(a.id)?.phone || '')],
           ['物业类型', a.type],
           ['所属辖区', a.town + ' · ' + a.community],
           ['建筑面积', a.area + '㎡'],
@@ -116,8 +121,7 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
         ]"
         :key="key"
       >
-        <span>{{ key }}</span
-        ><b>{{ val }}</b>
+        <span>{{ key }}</span><b>{{ val }}</b>
       </div>
       <button
         v-if="s.v.resident"
@@ -140,7 +144,7 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
         保存服务备注</button
       ><textarea v-model="issue" placeholder="异常原因及待核查信息" maxlength="200" /><button
         class="primary"
-        @click="s.run({ op: '异常', id, text: issue }) && go('/issues')"
+        @click="s.run({ op: '异常', id, text: issue }) && go(url('/issues'))"
       >
         登记异常
       </button>
@@ -148,7 +152,7 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
   >
   <template v-else
     ><section>
-      <button class="line green" @click="go('/bindings')">
+      <button class="line green" @click="go(url('/bindings'))">
         <span>房屋绑定管理 · {{ pending.length }} 笔待核验</span><Icon name="ChevronRight" />
       </button>
       <div v-if="s.v.admin" class="stack">
@@ -169,22 +173,22 @@ const pending = computed(() => s.v.bindings.filter((b) => b.state === '待核验
         <div class="row">
           <select v-model="zone" v-if="s.role === roles[2]">
             <option value="">全部社区</option>
-            <option v-for="x in new Set(s.v.assets.map((a) => a.community))">{{ x }}</option></select
+            <option v-for="x in new Set(part.assets.map((a) => a.community))">{{ x }}</option></select
           ><select v-model="estate">
             <option value="">全部小区</option>
-            <option v-for="x in new Set(s.v.assets.map((a) => a.estate))">{{ x }}</option></select
+            <option v-for="x in new Set(part.assets.map((a) => a.estate))">{{ x }}</option></select
           ><select v-model="building">
             <option value="">全部楼栋</option>
-            <option v-for="x in new Set(s.v.assets.map((a) => a.building).filter(Boolean))">
+            <option v-for="x in new Set(part.assets.map((a) => a.building).filter(Boolean))">
               {{ x }}
             </option>
           </select>
         </div>
-        <button class="blue" @click="go('/issues')">租赁及资产异常记录</button>
+        <button class="blue" @click="go(url('/issues'))">租赁及资产异常记录</button>
       </div>
     </section>
     <section v-for="x in filtered" :key="x.id">
-      <button class="line" @click="go('/asset/' + x.id)">
+      <button class="line" @click="go(url('/asset/' + x.id))">
         <Icon class="blue" name="House" /><span
           ><b>{{ page === 'people' ? s.person(x.owner) + ' · ' + x.relation : s.addr(x.id) }}</b
           ><small>{{

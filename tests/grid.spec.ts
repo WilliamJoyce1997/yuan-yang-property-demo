@@ -1,0 +1,203 @@
+import { test, expect, type Page } from '@playwright/test'
+import { roles } from '../src/shared/domain'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+const click = (p: Page, t: string) => p.getByText(t, { exact: true }).first().click({ timeout: 5000 })
+const see = (p: Page, t: string) => expect(p.getByText(t, { exact: true }).first()).toBeVisible()
+async function login(p: Page, i: number) {
+  await p.goto('./#/login')
+  await click(p, roles[i])
+  await click(p, '进入演示')
+  await expect(p.locator('nav')).toBeVisible()
+}
+async function capture(p: Page, name: string) {
+  await p.evaluate(() => window.scrollTo(0, 0))
+  await p.waitForTimeout(250)
+  expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+  if (process.env.SHOTS) {
+    mkdirSync(process.env.SHOTS, { recursive: true })
+    await p.screenshot({ path: join(process.env.SHOTS, name + '.png') })
+  }
+}
+test('乡镇负责人网格下钻、收款、持久化和范围限制', async ({ page: p }) => {
+  await login(p, 2)
+  await see(p, '日常管理')
+  await capture(p, 'town')
+  await click(p, '网格管理')
+  await see(p, '云景住宅网格')
+  await capture(p, 'grids')
+  await p.getByPlaceholder('搜索编号、网格、小区或负责人').fill('WG-A01')
+  await click(p, '云景住宅网格')
+  await see(p, '住户与收费责任')
+  await capture(p, 'grid')
+  await click(p, '住户与收费责任')
+  await expect(p.getByLabel('管理网格')).toHaveValue('WG-A01')
+  await expect(p.locator('main')).not.toContainText('云创园区')
+  await p.goBack()
+  await p
+    .getByText(/逾期欠费 ·/)
+    .first()
+    .click()
+  await expect(p.getByLabel('管理网格')).toHaveValue('WG-A01')
+  await click(p, '详情 ›')
+  await click(p, '模拟线下收款')
+  await p.getByPlaceholder('凭据编号').fill('MOCK-110')
+  await p.getByPlaceholder('收款备注').fill('演示登记')
+  await click(p, '确认登记')
+  await click(p, '确认')
+  await expect(p.getByText(/核销时间/)).toBeVisible()
+  await p.reload()
+  await expect(p.getByText(/核销时间/)).toBeVisible()
+  await p.goto('./#/receipts?grid=WG-A01')
+  await expect(p.getByText(/MOCK-110/)).toBeVisible()
+  await login(p, 1)
+  await p.goto('./#/grid/WG-A09')
+  await see(p, '当前身份无权查看该记录')
+})
+test('社区公共区域巡查、派发、服务商完工、管理确认与问题销项', async ({ page: p }) => {
+  await login(p, 1)
+  await see(p, '常用功能')
+  await capture(p, 'desk')
+  await click(p, '问题上报')
+  await click(p, '公共区域')
+  await p.getByPlaceholder(/具体位置/).fill('北侧步道')
+  await p.getByLabel('问题类别').selectOption({ label: '公共设施故障' })
+  await p.locator('textarea').fill('步道照明故障')
+  await capture(p, 'report')
+  await click(p, '提交问题')
+  await see(p, '转维修工单')
+  await capture(p, 'issues')
+  await click(p, '转维修工单')
+  await click(p, '确认')
+  await click(p, '受理工单')
+  await click(p, '确认派单')
+  await see(p, '待接单')
+  const job = p.url()
+  await login(p, 3)
+  // The provider has no access to the manager's grid filter. Open the assigned job from its own inbox.
+  await click(p, '步道照明故障')
+  await expect(p).toHaveURL(job.split('?')[0])
+  await see(p, '管理联系人')
+  await capture(p, 'provider-job')
+  await click(p, '确认接单')
+  await p.locator('input[type=file]').nth(1).setInputFiles('public/tap.png')
+  await expect(p.locator('.photos .remove').first()).toBeVisible()
+  await p.locator('textarea').fill('恢复照明')
+  await click(p, '提交完工')
+  await click(p, '确认')
+  await see(p, '待审核')
+  await login(p, 2)
+  await p.goto(job)
+  await click(p, '审核通过')
+  await click(p, '确认')
+  await click(p, '确认完成并销项')
+  await click(p, '确认')
+  await see(p, '已完成')
+  await p.goto('./#/issues?grid=WG-A01')
+  await see(p, '已解决')
+})
+test('门区离线、授权失败、恢复重试、核验及故障登记', async ({ page: p }) => {
+  await login(p, 1)
+  await click(p, '门禁设备')
+  await capture(p, 'devices')
+  await click(p, '云景小区访客终端')
+  await click(p, '离线')
+  await p.getByText(/通信中断/).waitFor()
+  await capture(p, 'device')
+  await click(p, '登记设备故障')
+  await click(p, '提交问题')
+  await see(p, '转维修工单')
+  await login(p, 0)
+  await p.goto('./#/invite')
+  await p.getByPlaceholder('请输入访客姓名').fill('测试乙')
+  await p.getByPlaceholder('请输入联系电话').fill('13800009997')
+  await p.locator('textarea').fill('探访')
+  await click(p, '生成通行凭证')
+  await expect(p).toHaveURL(/#\/pass\//)
+  await expect(p.locator('.kv').filter({ hasText: '门禁授权' })).toContainText('授权失败')
+  const pass = p.url()
+  await login(p, 1)
+  await p.goto('./#/device/MJ-A01')
+  await click(p, '在线')
+  await p.getByText(/模拟通信正常/).waitFor()
+  await p.goto(pass)
+  await click(p, '重新模拟授权')
+  await see(p, '授权成功')
+  await click(p, '模拟设备核验')
+  await p.getByRole('button', { name: '模拟核验', exact: true }).click()
+  await see(p, '核验通过')
+})
+test('旧快照升级后保留催缴与缴费，乡镇按同一网格复核', async ({ page: p }) => {
+  await login(p, 2)
+  await p.goto('./#/stats?grid=WG-A01')
+  const ratio = await p.locator('h2').innerText()
+  await p.goto('./#/collect?grid=WG-A01')
+  await click(p, '催缴提醒')
+  await click(p, '确认催缴')
+  await expect(p.getByText(/已提醒/).first()).toBeVisible()
+  await p.evaluate(() => {
+    const key = 'yy-demo-data-v1'
+    const data = JSON.parse(localStorage.getItem(key)!)
+    delete data.gridMembers
+    for (const x of data.assets) delete x.grid
+    for (const x of [...data.visits, ...data.logs]) {
+      delete x.grant
+      delete x.device
+    }
+    localStorage.setItem(key, JSON.stringify(data))
+  })
+  await p.reload()
+  await expect(p.getByLabel('管理网格')).toHaveValue('WG-A01')
+  await login(p, 0)
+  await click(p, '消息')
+  await click(p, '物业费催缴提醒')
+  await click(p, '查看相关业务')
+  await click(p, '立即支付')
+  await click(p, '模拟支付成功')
+  await see(p, '缴费记录')
+  await login(p, 2)
+  await p.goto('./#/stats?grid=WG-A01')
+  await expect(p.locator('h2')).not.toHaveText(ratio)
+  await see(p, '已销项 1')
+})
+test('非维修事项逐级上报，群众无管理台账权限', async ({ page: p }) => {
+  await login(p, 1)
+  await p.goto('./#/report?grid=WG-A02')
+  await p.getByLabel('问题类别').selectOption({ label: '租赁数据异常' })
+  await p.locator('textarea').fill('来源数据待核对')
+  await click(p, '提交问题')
+  await see(p, '上报乡镇')
+  await expect(p.getByText('转维修工单')).toHaveCount(0)
+  await p.locator('textarea').first().fill('请核对来源')
+  await click(p, '上报乡镇')
+  await see(p, '待乡镇处理')
+  const url = p.url()
+  await login(p, 2)
+  await p.goto(url)
+  await p.locator('textarea').first().fill('请县级确认')
+  await click(p, '模拟上报县级')
+  await see(p, '已上报县级')
+  await login(p, 0)
+  await p.goto(url)
+  await see(p, '当前身份无权查看该记录')
+})
+test('窄屏和宽屏的网格与问题页面', async ({ page: p }) => {
+  await login(p, 2)
+  for (const width of [320, 430]) {
+    await p.setViewportSize({ width, height: 800 })
+    for (const path of [
+      'town',
+      'grid/WG-A01',
+      'report',
+      'issues',
+      'device/MJ-A01',
+      'fees?grid=WG-A01',
+      'jobs?grid=WG-A02',
+      'stats?grid=WG-A01',
+    ]) {
+      await p.goto('./#/' + path)
+      await expect(p.locator('section').first()).toBeVisible()
+      await capture(p, path.split(/[/?]/)[0] + width)
+    }
+  }
+})

@@ -7,7 +7,33 @@ export type Actor = Role | '总管理员'
 export type Org = { id: string; kind: string; name: string; parent: string; enabled: boolean }
 export type Tariff = { id: string; type: string; rate: number; factor: number; start: string }
 export type User = { id: string; name: string; phone: string; role: Role; zone: string }
+export type Grid = {
+  id: string
+  name: string
+  town: string
+  community: string
+  lead: string
+  phone: string
+  assistant: string
+  members: string[]
+  active: boolean
+  note: string
+}
+export type DeviceState = '在线' | '离线' | '异常'
+export type Device = {
+  id: string
+  estate: string
+  gate: string
+  name: string
+  methods: VisitInput['method'][]
+  state: DeviceState
+  last: string
+  town: string
+  grids: string[]
+  location: string
+}
 export type Asset = {
+  grid?: string
   id: string
   town: string
   community: string
@@ -47,6 +73,9 @@ export type Payment = {
   id: string
   a: string
   channel?: string
+  collector?: string
+  receipt?: string
+  remark?: string
   checked?: string
   refunded?: string
   ids: string[]
@@ -78,10 +107,21 @@ export type Visit = VisitInput & {
   user: string
   time: string
   status: '待审核' | '已授权' | '审核拒绝' | '已撤销' | '已使用' | '异常'
+  device?: string
+  grant?: '待授权' | '授权成功' | '授权失败' | '已撤销' | '已使用'
+  grantTime?: string
   code: string
   gate: string
 }
-export type Log = { id: string; a: string; visit: string; time: string; result: string; gate: string }
+export type Log = {
+  device?: string
+  id: string
+  a: string
+  visit: string
+  time: string
+  result: string
+  gate: string
+}
 export type History = {
   time: string
   by: Actor
@@ -101,6 +141,8 @@ export type RepairInput = {
   appointment: string
 }
 export type Job = RepairInput & {
+  issue?: string
+  location?: string
   id: string
   user: string
   stage: Stage
@@ -143,9 +185,37 @@ export type Message = {
   read: boolean
   a: string
 }
-export type Issue = { id: string; a: string; reason: string; time: string; state: string; reply: string }
+export type Report = {
+  a: string
+  category: string
+  urgency: string
+  reason: string
+  location: string
+  photos: string[]
+  device?: string
+}
+export type Issue = {
+  category?: string
+  urgency?: string
+  location?: string
+  photos?: string[]
+  device?: string
+  source?: Actor
+  author?: string
+  job?: string
+  trail?: { by: string; time: string; action: string; note: string }[]
+  id: string
+  a: string
+  reason: string
+  time: string
+  state: string
+  reply: string
+}
 export type DB = {
   orgs?: Org[]
+  gridMembers?: Record<string, string[]>
+  equipment?: Record<string, { state: DeviceState; last: string }>
+  grants?: { visit: string; device: string; time: string; result: string }[]
   tariffs?: Tariff[]
   version: number
   updated: string

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed, watch } from 'vue'
 
 import { useApp } from '../../stores/app'
 import { go, router } from '../../router'
@@ -16,6 +16,16 @@ const a = ref(s.v.current?.id || ''),
   num = ref(1),
   reason = ref(''),
   method = ref<'随机密码' | '二维码通行'>('随机密码')
+const device = computed(() =>
+  s.v.devices.find((u) => u.estate === s.v.assets.find((x) => x.id === a.value)?.estate),
+)
+watch(
+  device,
+  (u) => {
+    if (u && !u.methods.includes(method.value)) method.value = u.methods[0]
+  },
+  { immediate: true },
+)
 const initial = stamp().endsWith('23:59') ? Date.now() + 60000 : Date.now()
 const date = ref(day(initial)),
   start = ref(stamp(initial).slice(11)),
@@ -80,9 +90,14 @@ function submit() {
     </section>
     <section>
       <h3>通行方式</h3>
+      <p>{{ device?.gate }} · {{ device?.name }}</p>
+      <small
+        >模拟设备{{ device?.state }} ·
+        {{ device?.methods.length === 1 ? '仅支持二维码' : '' }} 签发后需取得门禁授权</small
+      >
       <div class="row">
         <button
-          v-for="m in ['随机密码', '二维码通行'] as const"
+          v-for="m in device?.methods"
           class="method"
           :class="{ chosen: method === m }"
           @click="method = m"

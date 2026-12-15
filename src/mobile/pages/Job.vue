@@ -10,6 +10,8 @@ import Icon from '../components/Icon.vue'
 import Tag from '../components/Tag.vue'
 import Banner from '../components/Banner.vue'
 
+import { useGrid } from '../grid'
+const { gridOf } = useGrid()
 const s = useApp(),
   route = useRoute(),
   id = String(route.params.id)
@@ -51,7 +53,9 @@ function act(act: Act) {
       else window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   }
-  if (['拒单', '改派', '审核退回', '未解决', '确认评价', '提交完工', '审核通过'].includes(act))
+  if (
+    ['拒单', '改派', '审核退回', '未解决', '确认评价', '提交完工', '审核通过', '管理确认'].includes(act)
+  )
     s.ask('确认执行“' + act + '”？本次操作将记录在处理进度中。', run)
   else run()
 }
@@ -66,14 +70,16 @@ function act(act: Act) {
         v-for="[k, v] in [
           ['工单编号', id],
           ['报修类型', j.kind],
-          ['报修房屋', s.addr(j.a)],
+          ['工单来源', j.issue ? '管理巡查 · ' + j.issue : '群众报修'],
+          ['所属网格', gridOf(j.a)?.name],
+          ['服务位置', j.location || s.addr(j.a)],
+          ['管理联系人', gridOf(j.a)?.lead + ' · ' + mask(gridOf(j.a)?.phone || '')],
           ['提交时间', j.history[0].time],
           ['期望上门', j.appointment],
           ['联系人', j.name + ' · ' + mask(j.phone)],
         ]"
       >
-        <span>{{ k }}</span
-        ><b>{{ v }}</b>
+        <span>{{ k }}</span><b>{{ v }}</b>
       </div>
       <div class="kv">当前状态<Tag :text="j.stage" /></div>
     </section>
@@ -89,8 +95,7 @@ function act(act: Act) {
       <h3>处理进度</h3>
       <div class="node" v-for="(h, i) in j.history" :key="i">
         <div class="between">
-          <b>{{ h.action }}</b
-          ><small>{{ h.time }}</small>
+          <b>{{ h.action }}</b><small>{{ h.time }}</small>
         </div>
         <small>{{ h.by }} · {{ h.note }}</small
         ><Photos v-if="h.proof && h.proof[0] !== j.after[0]" :files="h.proof" />
@@ -110,6 +115,14 @@ function act(act: Act) {
       <p v-if="j.rating">评价　{{ j.rating }} 星　{{ j.comment }}</p>
     </section>
     <template v-if="s.v.admin">
+      <section v-if="j.issue && j.stage === '待确认'" class="stack">
+        <h3>管理人员确认</h3>
+        <textarea v-model="note" placeholder="填写现场验收意见，退回时必填" />
+        <div class="actions">
+          <button class="danger" @click="act('未解决')">未解决</button
+          ><button class="primary" @click="act('管理确认')">确认完成并销项</button>
+        </div>
+      </section>
       <div v-if="j.stage === '待受理'" class="dock">
         <button class="primary" @click="act('受理')">受理工单</button>
       </div>

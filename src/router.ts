@@ -20,7 +20,13 @@ const definitions: [string, string, string, string?, string?][] = [
   ['people', 'Assets', '住户管理', '12'],
   ['asset/:id', 'Assets', '房屋详情', '012', 'assets'],
   ['bindings', 'Assets', '房屋绑定管理', '012'],
-  ['issues', 'Issues', '异常复核', '12'],
+  ['grids', 'Grids', '网格管理', '12'],
+  ['grid/:id', 'Grids', '网格详情', '12', 'grids'],
+  ['report', 'Report', '问题上报', '12'],
+  ['devices', 'Devices', '门禁设备', '12'],
+  ['device/:id', 'Devices', '设备详情', '12', 'devices'],
+  ['receipts', 'Receipts', '收缴台账', '12'],
+  ['issues', 'Issues', '问题台账', '12'],
   ['bills', 'Bills', '物业缴费', '0'],
   ['payments', 'Bills', '缴费记录', '0'],
   ['bill/:id', 'Bill', '账单详情', '012', 'bills'],
@@ -67,9 +73,11 @@ router.beforeEach((to) => {
   const s = useApp()
   if (to.path === '/login') return true
   if (!s.logged) return '/login'
-  const e = to.meta.entity as 'bills' | 'assets' | 'visits' | 'messages' | 'jobs' | 'notices' | undefined
+  const e = to.meta.entity as
+    'bills' | 'assets' | 'visits' | 'messages' | 'jobs' | 'notices' | 'grids' | 'devices' | undefined
   if (
     !(to.meta.allowed as string).includes(String(roles.indexOf(s.role))) ||
+    (to.query.grid && (!s.v.admin || !s.v.grids.some((g) => g.id === to.query.grid))) ||
     (e && !s.v[e].some((x) => x.id === to.params.id))
   ) {
     s.say('当前身份无权查看该记录')

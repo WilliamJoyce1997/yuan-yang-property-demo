@@ -3,6 +3,7 @@ import { ref, computed, shallowRef } from 'vue'
 import { roles, type Role, type DB, byId } from '../shared/domain'
 import { seed, version } from '../mock/seed'
 import { execute, type Command } from '../mock/actions'
+import { completeSnapshot } from '../mock/grid'
 import { scope } from '../mock/scope'
 import { clear, createStore } from 'idb-keyval'
 let photoStore: ReturnType<typeof createStore> | undefined
@@ -24,7 +25,10 @@ export const useApp = defineStore('demo', () => {
     const saved = localStorage.getItem(key)
     if (saved) {
       const d = JSON.parse(saved)
-      if (d.version === version && d.assets?.length && d.bills) db.value = d
+      if (d.version === version && d.assets?.length && d.bills) {
+        db.value = completeSnapshot(d)
+        if (JSON.stringify(d) !== saved) localStorage.setItem(key, JSON.stringify(d))
+      }
     } else localStorage.setItem(key, JSON.stringify(db.value))
     const r = sessionStorage.getItem('yy-role') as Role
     if (roles.includes(r)) {
@@ -46,6 +50,7 @@ export const useApp = defineStore('demo', () => {
     }
   }
   function save(d: DB) {
+    completeSnapshot(d)
     localStorage.setItem(key, JSON.stringify(d))
     db.value = d
     now.value = Date.now()
@@ -55,7 +60,7 @@ export const useApp = defineStore('demo', () => {
       if (!logged.value) return
       const saved = localStorage.getItem(key)
       if (saved && saved !== JSON.stringify(db.value)) {
-        db.value = JSON.parse(saved)
+        db.value = completeSnapshot(JSON.parse(saved))
         say('数据已变化，请重新核对')
         return
       }
@@ -73,7 +78,7 @@ export const useApp = defineStore('demo', () => {
     try {
       const fresh: DB = JSON.parse(e.newValue)
       if (fresh.version !== version || !fresh.assets?.length || !fresh.bills) return
-      db.value = fresh
+      db.value = completeSnapshot(fresh)
       now.value = Date.now()
       prompt.value = undefined
       externalRevision.value++
@@ -105,10 +110,12 @@ export const useApp = defineStore('demo', () => {
     if (localStorage.getItem('yy-property-admin-session') !== 'admin') throw Error('请重新登录')
     const saved = localStorage.getItem(key)
     if (saved && saved !== JSON.stringify(db.value)) {
-      db.value = JSON.parse(saved)
+      db.value = completeSnapshot(JSON.parse(saved))
       throw Error('数据已变化，请重新核对')
     }
     const { d, result } = change(db.value)
+    if (d.issues.some((x) => x.job && x.state === '已解决' && byId(d.jobs, x.job)?.stage !== '已完成'))
+      throw Error('请先完成关联维修工单的验收')
     save(d)
     return result
   }
