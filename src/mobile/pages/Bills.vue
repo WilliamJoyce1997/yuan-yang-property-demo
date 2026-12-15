@@ -33,7 +33,7 @@ watch(tab, () => (selected.value = []))
         <b>{{ s.addr(p.a) }}</b
         ><b class="green">{{ money(p.amount) }}</b>
       </div>
-      <p>模拟微信支付　{{ p.time }}</p>
+      <p>{{ p.channel || "模拟微信支付" }}{{ p.refunded ? " · 已退款" : "" }}　{{ p.time }}</p>
       <small>支付单号 {{ p.id }}</small
       ><button v-for="i in p.ids" class="line blue" @click="go('/bill/' + i)">
         {{ i }}<Icon name="ChevronRight" />

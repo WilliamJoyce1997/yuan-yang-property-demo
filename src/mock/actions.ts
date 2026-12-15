@@ -1,6 +1,6 @@
 import {
   type DB,
-  type Role,
+  type Actor,
   type VisitInput,
   type RepairInput,
   type Stage,
@@ -72,7 +72,7 @@ function activeCode(d: DB, method: string) {
   return code
 }
 // Mutate a private draft only. A failed check discards the entire transaction.
-export function execute(original: DB, r: Role, c: Command, now = Date.now()) {
+export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
   const d: DB = JSON.parse(JSON.stringify(original)),
     v = scope(d, r),
     time = stamp(now)

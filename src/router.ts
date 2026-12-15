@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useApp } from './stores/app'
 import { roles } from './shared/domain'
+import { labels, signedIn } from './admin/menu'
 const pages = import.meta.glob('./mobile/pages/*.vue')
 const definitions: [string, string, string, string?, string?][] = [
   ['login', 'Login', '元阳物业服务', '0123'],
@@ -44,6 +45,10 @@ export const router = createRouter({
   history: createWebHashHistory(),
   scrollBehavior: (_, __, pos) => pos || { top: 0 },
   routes: [
+    { path: '/admin', redirect: '/admin/dashboard' },
+    { path: '/admin/login', component: () => import('./admin/Login.vue') },
+    { path: '/admin/:section', component: () => import('./admin/AdminLayout.vue') },
+
     ...definitions.map(([path, file, title, allowed = '0123', entity]) => ({
       path: '/' + path,
       name: path.split('/')[0],
@@ -54,6 +59,11 @@ export const router = createRouter({
   ],
 })
 router.beforeEach((to) => {
+  if (to.path === '/admin/login') return true
+  if (to.path.startsWith('/admin/')) {
+    if (!signedIn()) return '/admin/login'
+    return Object.hasOwn(labels, String(to.params.section)) || '/admin/dashboard'
+  }
   const s = useApp()
   if (to.path === '/login') return true
   if (!s.logged) return '/login'

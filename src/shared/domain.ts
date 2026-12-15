@@ -3,6 +3,9 @@ export type Role = (typeof roles)[number]
 export const kinds = ['水电问题', '门窗问题', '公共设施', '其他故障']
 export const steps = ['待受理', '待派发', '待接单', '处理中', '待审核', '待确认', '已完成'] as const
 export type Stage = (typeof steps)[number]
+export type Actor = Role | '总管理员'
+export type Org = { id: string; kind: string; name: string; parent: string; enabled: boolean }
+export type Tariff = { id: string; type: string; rate: number; factor: number; start: string }
 export type User = { id: string; name: string; phone: string; role: Role; zone: string }
 export type Asset = {
   id: string
@@ -16,6 +19,7 @@ export type Asset = {
   base: number
   state: string
   owner: string
+  disabled?: boolean
   relation: string
   lease: string
   external: string
@@ -42,6 +46,9 @@ export type Bill = {
 export type Payment = {
   id: string
   a: string
+  channel?: string
+  checked?: string
+  refunded?: string
   ids: string[]
   time: string
   amount: number
@@ -52,7 +59,7 @@ export type Reminder = {
   a: string
   bill: string
   time: string
-  by: Role
+  by: Actor
   result: string
   next: string
 }
@@ -77,7 +84,7 @@ export type Visit = VisitInput & {
 export type Log = { id: string; a: string; visit: string; time: string; result: string; gate: string }
 export type History = {
   time: string
-  by: Role
+  by: Actor
   from: Stage | ''
   to: Stage
   note: string
@@ -117,7 +124,14 @@ export type Vendor = {
   approved: boolean
   update?: { info: string; files: string[]; time: string }
 }
-export type Notice = { id: string; title: string; text: string; time: string; zone: string }
+export type Notice = {
+  id: string
+  title: string
+  text: string
+  time: string
+  zone: string
+  status?: string
+}
 export type Message = {
   id: string
   title: string
@@ -131,6 +145,8 @@ export type Message = {
 }
 export type Issue = { id: string; a: string; reason: string; time: string; state: string; reply: string }
 export type DB = {
+  orgs?: Org[]
+  tariffs?: Tariff[]
   version: number
   updated: string
   current: string
@@ -149,7 +165,7 @@ export type DB = {
   vendors: Vendor[]
   notices: Notice[]
   messages: Message[]
-  audit: { id: string; by: Role; time: string; action: string; object: string }[]
+  audit: { id: string; by: Actor; time: string; action: string; object: string }[]
 }
 const hex = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')
@@ -186,7 +202,7 @@ export function credential(method: string) {
 }
 export const canServe = (p: Vendor, a: Asset, kind: string) =>
   p.approved && p.zones.includes(a.community) && p.kinds.includes(kind)
-export const isAdmin = (r: Role) => r === roles[1] || r === roles[2]
+export const isAdmin = (r: Actor) => r === '总管理员' || r === roles[1] || r === roles[2]
 export const byId = <T extends { id: string }>(xs: T[], id: string) => xs.find((x) => x.id === id)
 export function check(ok: unknown, msg = '无权访问或记录状态已变化'): asserts ok {
   if (!ok) throw Error(msg)

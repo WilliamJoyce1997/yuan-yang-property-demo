@@ -1,6 +1,9 @@
-import { type DB, type Role, roles, requireId, isAdmin, overdue, day } from '../shared/domain'
-export function scope(d: DB, r: Role) {
-  const me = requireId(d.users, ['U1', 'C1', 'T1', 'P1'][roles.indexOf(r)]),
+import { type DB, type Actor, roles, requireId, isAdmin, overdue, day } from '../shared/domain'
+export function scope(d: DB, r: Actor) {
+  const county = r === '总管理员'
+  const me = county
+      ? { id: 'admin', role: r, name: r, phone: '', zone: '元阳县' }
+      : requireId(d.users, ['U1', 'C1', 'T1', 'P1'][roles.indexOf(r)]),
     admin = isAdmin(r),
     resident = r === roles[0],
     provider = r === roles[3]
@@ -13,7 +16,7 @@ export function scope(d: DB, r: Role) {
         ? a.community === me.zone
         : r === roles[2]
           ? a.town === me.zone
-          : false,
+          : county,
   )
   const has = (x: { a: string }) => assets.some((a) => a.id === x.a)
   const mine = (x: { a: string; user: string }) => has(x) && (admin || x.user === me.id)
@@ -21,7 +24,11 @@ export function scope(d: DB, r: Role) {
   const visits = d.visits.filter(mine),
     bills = d.bills.filter(mine)
   const current = assets.find((a) => a.id === d.current) || assets[0]
-  const notices = d.notices.filter((n) => !n.zone || assets.some((a) => a.community === n.zone))
+  const notices = d.notices.filter(
+    (n) =>
+      (!n.status || n.status === '已发布') &&
+      (!n.zone || assets.some((a) => [a.community, a.town, a.estate].includes(n.zone))),
+  )
   const messages = d.messages.filter(
     (m) =>
       m.receiver === me.id &&
@@ -48,7 +55,7 @@ export function scope(d: DB, r: Role) {
     people: d.users.filter((u) => u.id === me.id || (admin && assets.some((a) => a.owner === u.id))),
     candidates: resident
       ? d.assets
-          .filter((a) => a.owner === me.id && !bound(a.id))
+          .filter((a) => !a.disabled && a.owner === me.id && !bound(a.id))
           .map(({ id, estate, room, building }) => ({ id, estate, room, building }))
       : [],
     bindings: d.bindings.filter((b) => (resident ? b.user === me.id : admin && has(b))),

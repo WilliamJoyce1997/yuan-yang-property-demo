@@ -67,8 +67,19 @@ export const useApp = defineStore('demo', () => {
       say(e instanceof DOMException ? '存储失败，请检查浏览器空间' : (e as Error).message)
     }
   }
+  const externalRevision = ref(0)
   window.addEventListener('storage', (e) => {
-    if (e.key === key && e.newValue) location.reload()
+    if (e.key !== key || !e.newValue) return
+    try {
+      const fresh: DB = JSON.parse(e.newValue)
+      if (fresh.version !== version || !fresh.assets?.length || !fresh.bills) return
+      db.value = fresh
+      now.value = Date.now()
+      prompt.value = undefined
+      externalRevision.value++
+    } catch {
+      say('演示数据异常，请核查站点存储')
+    }
   })
   async function reset() {
     try {
@@ -90,5 +101,33 @@ export const useApp = defineStore('demo', () => {
   function person(id: string) {
     return byId(v.value.people, id)?.name
   }
-  return { role, logged, login, run, v, reset, say, toast, ask, prompt, addr, person, now }
+  function adminCommit(change: (source: DB) => { d: DB; result: string }) {
+    if (localStorage.getItem('yy-property-admin-session') !== 'admin') throw Error('请重新登录')
+    const saved = localStorage.getItem(key)
+    if (saved && saved !== JSON.stringify(db.value)) {
+      db.value = JSON.parse(saved)
+      throw Error('数据已变化，请重新核对')
+    }
+    const { d, result } = change(db.value)
+    save(d)
+    return result
+  }
+  return {
+    externalRevision,
+    adminCommit,
+    adminData: computed(() => db.value),
+    role,
+    logged,
+    login,
+    run,
+    v,
+    reset,
+    say,
+    toast,
+    ask,
+    prompt,
+    addr,
+    person,
+    now,
+  }
 })
