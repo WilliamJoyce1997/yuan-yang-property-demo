@@ -3,6 +3,8 @@ import { computed, ref, watch, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PanelsTopLeft,
+  Network,
+  ClipboardList,
   Building2,
   UsersRound,
   WalletCards,
@@ -39,6 +41,8 @@ import Ledger from './Ledger.vue'
 import './admin.css'
 const icons = [
   PanelsTopLeft,
+  Network,
+  ClipboardList,
   Building2,
   UsersRound,
   WalletCards,
@@ -124,7 +128,20 @@ const results = computed(() => {
     .filter((k) => labels[k].includes(q) || groups.find((g) => g[1].includes(k))?.[0].includes(q))
     .map((k) => ({ k, label: labels[k], id: '' }))
   if (q)
-    for (const k of ['assets', 'people', 'bills', 'jobs', 'visits', 'vendors', 'notices', 'payments']) {
+    for (const k of [
+      'assets',
+      'people',
+      'bills',
+      'jobs',
+      'visits',
+      'vendors',
+      'notices',
+      'payments',
+      'grids',
+      'leaders',
+      'devices',
+      'issues',
+    ]) {
       for (const r of records(s.adminData, k)) {
         const info = Object.values(r.data).join(' · ')
         if ((r.id + ' ' + info).toLowerCase().includes(q))
@@ -270,7 +287,11 @@ function refresh() {
           </div>
           <button class="btn" @click="refresh"><RotateCw :size="15" />刷新</button>
         </div>
-        <Dashboard v-if="section === 'dashboard'" :key="version" />
+        <Dashboard
+          v-if="['dashboard', 'analysis'].includes(section)"
+          :analysis="section === 'analysis'"
+          :key="route.fullPath + version"
+        />
         <Ledger v-else :key="route.fullPath + version" :section="section" />
       </div>
     </div>
@@ -310,7 +331,7 @@ function refresh() {
           </p>
           <div v-else>
             <p>
-              从左侧选择业务，或使用顶部搜索定位房屋和单据。点击表头排序，在详情中核查业务资料。待核查账单须先复核再收款。
+              从网格管理查看责任人、资产及工单。管理人员先建档，再通过责任交接或协管授权分配权限。点击表头排序，在详情中核查业务资料。待核查账单须先复核再收款。
             </p>
             <p>
               同一浏览器可在<a href="#/login" target="_blank">移动端</a

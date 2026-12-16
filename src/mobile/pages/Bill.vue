@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useApp } from '../../stores/app'
 
-import { byId, money, overdue } from '../../shared/domain'
+import { byId, money, overdue, cycleMonths } from '../../shared/domain'
 
 import Icon from '../components/Icon.vue'
 
@@ -74,10 +74,11 @@ function record() {
     <section>
       <h3>计费快照 · {{ b.rule.version }}</h3>
       <div class="panel">
-        {{ b.rule.state }} · 按{{ b.rule.cycle }}计费 · 计费面积 × 单价 × 状态系数<br />{{
+        {{ b.rule.state }} · 按{{ b.rule.cycle || '月' }}计费 · 计费面积 × 单价 × 状态系数<br />{{
           b.rule.base
-        }}㎡ × {{ b.rule.rate }} 元/㎡ × {{ b.rule.factor }} = {{ money(b.amount)
-        }}<small>以上仅为演示参数，正式标准由管理方确认。</small>
+        }}㎡ × {{ b.rule.rate }} 元/㎡ × {{ b.rule.factor
+        }}{{ cycleMonths(b.rule.cycle) > 1 ? ' × ' + cycleMonths(b.rule.cycle) : '' }} =
+        {{ money(b.amount) }}<small>以上仅为演示参数，正式标准由管理方确认。</small>
       </div>
     </section>
     <section v-if="s.v.resident && !b.paid">

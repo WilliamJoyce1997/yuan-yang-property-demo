@@ -13,6 +13,10 @@ import {
   BellRing,
   ScanLine,
 } from 'lucide-vue-next'
+import GridDetail from './GridDetail.vue'
+import { path } from './menu'
+import { useRouter } from 'vue-router'
+const router = useRouter()
 import QRCode from 'qrcode'
 import { money, overdue, day } from '../shared/domain'
 import { sum } from '../mock/scope'
@@ -27,9 +31,11 @@ const props = defineProps<{ section: string }>(),
   s = useApp(),
   route = useRoute()
 const db = computed(() => s.adminData),
-  stat = ['townStats', 'estateStats', 'performance'].includes(key)
+  stat = ['gridStats', 'townStats', 'estateStats', 'performance'].includes(key)
 const month = ref(String(route.query.month || '')),
-  query = ref(''),
+  query = ref(String(route.query.q || '')),
+  before = ref(String(route.query.before || '')),
+  assetId = ref(String(route.query.asset || '')),
   selected = ref<string[]>([]),
   sort = ref(''),
   direction = ref(1),
@@ -37,7 +43,13 @@ const month = ref(String(route.query.month || '')),
   size = ref(10),
   filters = reactive<Fields>({
     状态: String(route.query.status || ''),
-    类型: String(route.query.type || ''),
+    物业类型: String(route.query.type || ''),
+    网格: String(route.query.grid || ''),
+    乡镇: String(route.query.town || ''),
+    小区: String(route.query.estate || ''),
+    时效: String(route.query.delay || ''),
+    收款类别: String(route.query.channel || ''),
+    服务商: String(route.query.provider || ''),
   }),
   open = ref(!!route.query.open)
 const rows = computed(() => records(db.value, key, month.value, s.now))
@@ -45,7 +57,15 @@ const options = computed(() => {
   const result: Record<string, string[]> = {}
   for (const k of [
     '乡镇',
+    '网格',
+    '负责人',
+    ...(['allocation', 'assets', 'leases'].includes(key) ? ['社区', '楼栋'] : []),
     '小区',
+    '收款类别',
+    '时效',
+    '来源',
+    '问题类别',
+    '紧急程度',
     '类型',
     '状态',
     '物业类型',
@@ -57,24 +77,31 @@ const options = computed(() => {
     '角色',
     '操作人',
   ]) {
-    const values = Array.from(new Set(rows.value.map((r) => r.data[k]).filter(Boolean)))
-    if (values.length) result[k] = values.sort().reverse()
+    const values = Array.from(
+      new Set(rows.value.flatMap((r) => (r.data[k] || '').split('、')).filter(Boolean)),
+    )
+    if (filters[k] && !values.includes(filters[k])) values.push(filters[k])
+    if (values.length && !(key === 'assets' && k === '类型')) result[k] = values.sort().reverse()
   }
   return result
 })
 Object.keys(options.value).forEach((k) => (filters[k] ??= ''))
 if (billPages.includes(key)) filters.账期 = month.value
+const submitted = ref(String(route.query.submitted || ''))
+const matches = (r: ReturnType<typeof records>[number], ignoreStatus = false) =>
+  (!submitted.value || r.data.提交时间?.startsWith(submitted.value)) &&
+  (!assetId.value || r.data.资产编号 === assetId.value) &&
+  (!before.value || r.data.账期 < before.value) &&
+  (ignoreStatus || !open.value || !['已完成', '已解决'].includes(r.data.状态)) &&
+  Object.entries(filters).every(
+    ([k, v]) => !v || (ignoreStatus && k === '状态') || r.data[k]?.split('、').includes(v),
+  ) &&
+  (r.id + ' ' + Object.values(r.data).join(' ')).toLowerCase().includes(query.value.trim().toLowerCase())
+const counts = computed(() => rows.value.filter((r) => matches(r, true)))
 const filtered = computed(() => {
-  const list = rows.value.filter(
-    (r) =>
-      (!open.value || r.data.状态 !== '已完成') &&
-      Object.entries(filters).every(([k, v]) => !v || r.data[k] === v) &&
-      (r.id + ' ' + Object.values(r.data).join(' '))
-        .toLowerCase()
-        .includes(query.value.trim().toLowerCase()),
-  )
+  const list = rows.value.filter((r) => matches(r))
   function comparable(x: string) {
-    return x.replace(/[¥,㎡%]/g, '').trim()
+    return (x || '').replace(/[¥,㎡%]/g, '').trim()
   }
   if (sort.value)
     list.sort((a, b) => {
@@ -111,19 +138,83 @@ const periods = computed(() =>
     .sort()
     .reverse(),
 )
-const columns = computed(() => Object.keys(rows.value[0]?.data || {}).slice(0, stat ? 10 : 7))
+
+const presets: Fields = {
+  grids: '网格 网格编号 乡镇 负责人 协管 资产 收缴率 状态',
+  issues: '问题类别 问题描述 网格 紧急程度 处理人 状态 上报时间',
+  assets: '房屋 网格 乡镇 类型 责任人 计费面积 状态',
+  bindings: '绑定编号 住户 房屋 网格 乡镇 状态',
+  jobs: '工单编号 来源 网格 报修类型 服务商 状态 时效',
+  ratings: '工单编号 房屋 网格 服务商 评价 意见 完成时间',
+  payments: '支付单号 缴费人 网格 金额 渠道 收款人 凭据编号 状态',
+  reminders: '关联账单 房屋 网格 催缴时间 经办人 状态 下次跟进',
+  visits: '访客 房屋 网格 通行方式 门区 授权 状态',
+  events: '事件编号 房屋 网格 接收时间 处理结果',
+  devices: '设备名称 门区 网格 状态 最近通信',
+  gridStats: '网格 乡镇 资产 应收 实收 欠费 收缴率 待处理 在办工单',
+  performance: '维修单位 现有工单 待接单 处理中 超时 已完成 完成率 平均响应 平均处理 平均评分',
+}
+const columns = computed(() =>
+  billPages.includes(key)
+    ? '账单编号 房屋 网格 责任人 账期 应收 状态'.split(' ')
+    : presets[key]?.split(' ') || Object.keys(rows.value[0]?.data || {}).slice(0, stat ? 10 : 7),
+)
+const stages: Record<string, string[]> = {
+  grids: ['启用', '停用'],
+  devices: ['在线', '离线', '异常', '停用'],
+  issues: ['待复核', '待乡镇处理', '已上报县级', '县级处理中', '维修中', '已解决'],
+  jobs: ['待受理', '待派发', '待接单', '处理中', '待审核', '待确认', '已完成'],
+  payments: ['待对账', '已核对', '金额差异', '已退款'],
+}
+function related(v: Fields) {
+  const links: { key: string; q: Fields }[] = []
+  const link = (to: string, q: Fields) => {
+    if (to !== key) links.push({ key: to, q })
+  }
+  if (key === 'assets') link('leases', { id: id.value })
+  if (v.资产编号 && key !== 'payments')
+    for (const k of ['assets', 'bills', 'payments', 'issues', 'jobs', 'bindings'])
+      link(k, k === 'assets' ? { id: v.资产编号 } : { asset: v.资产编号 })
+  if (v.关联工单) link('jobs', { id: v.关联工单 })
+  if (v.问题编号) link('issues', { id: v.问题编号 })
+  if (key === 'payments') for (const b of v.关联账单.split('、')) link('bills', { id: b })
+  if (key === 'devices') for (const k of ['visits', 'grants', 'logs', 'issues']) link(k, { q: id.value })
+  if (key === 'leaders' || key === 'townStats')
+    for (const k of ['grids', 'assets', 'debt', 'issues']) link(k, { town: v.乡镇 })
+  if (key === 'gridStats') {
+    link('grids', { id: id.value })
+    for (const k of ['bills', 'paid', 'debt', 'jobs', 'issues', 'devices', 'logs'])
+      link(k, { grid: v.网格, ...(['bills', 'paid', 'debt'].includes(k) ? { month: month.value } : {}) })
+  }
+  if (key === 'estateStats')
+    for (const k of ['assets', 'bills', 'jobs', 'devices']) link(k, { estate: v.小区 })
+  if (['grants', 'logs'].includes(key) && v.预约编号) link('visits', { id: v.预约编号 })
+  if (key === 'performance' || key === 'vendors') link('jobs', { provider: v.维修单位 || v.服务商 })
+  if (key === 'visits') for (const k of ['grants', 'logs']) link(k, { q: id.value })
+  return links
+}
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / size.value)))
 const shown = computed(() =>
   filtered.value.slice((page.value - 1) * size.value, page.value * size.value),
 )
-const selectable = computed(() => shown.value.filter((r) => r.actions.includes('催缴')).map((r) => r.id))
-const batch = ['bills', 'debt', 'unpaid'].includes(key)
+const selectable = computed(() =>
+  shown.value.filter((r) => r.actions.includes('催缴') || r.actions.includes('划网')).map((r) => r.id),
+)
+const allocation = key === 'allocation'
+const batch = ['allocation', 'bills', 'debt', 'unpaid'].includes(key)
 watch([query, month, size, open, filters], () => {
   page.value = 1
   selected.value = []
 })
 watch(pages, (n) => (page.value = Math.min(page.value, n)))
+function pickStage(t: string) {
+  filters.状态 = t
+  open.value = false
+}
 function reset() {
+  before.value = ''
+  submitted.value = ''
+  assetId.value = ''
   query.value = ''
   month.value = ''
   sort.value = ''
@@ -172,7 +263,7 @@ watch(
   () => s.externalRevision,
   () => {
     selected.value = []
-    if (modal.value) {
+    if (modal.value && !(modal.value === '详情' && active.value)) {
       modal.value = ''
       s.say('另一页面更新了数据，请核对后重新操作')
     }
@@ -204,7 +295,10 @@ function toggle(k: string, x: string) {
   form.value[k] = Array.from(values).join('、')
 }
 const tips: Record<string, string> = {
-  rules: '规则仅用于演示，按月计费。新版本按生效账期用于后续出账，历史账单保留原快照。',
+  rules:
+    '演示单价按每平方米每月计，出账按所选周期折算。新版本按生效账期用于后续出账，历史账单保留原快照。',
+  allocation: '划网按同乡镇、同社区办理。资产调整后，历史账单按当前网格归集，经办信息保留。',
+  devices: '门区与小区内相关网格共享。设备通信、授权及通行均为模拟。',
   payments: '按支付单对账，渠道金额由人工模拟输入。退款将整笔冲回并恢复关联账单。',
   events: '以下为模拟租赁事件，未接入外部租赁系统。',
   leases: '租期及状态来自演示档案，租赁交易与租金由外部系统管理。',
@@ -212,7 +306,8 @@ const tips: Record<string, string> = {
   debt: '仅列出超过到期日且未缴清的账单。争议和待核查账单暂停催缴。',
   accounts: '移动端固定四种演示身份，管理辖区变更同步影响移动端数据范围。',
   notices: '新建公告先存为草稿，发布后在授权范围内可见。编辑已发布公告将同步更新移动端。',
-  performance: '按提交月及当前获派单位统计，完成率为已完成数占现有工单数的比例。',
+  performance:
+    '按提交月和当前承接单位统计。响应时间从派单算到接单，处理时间从提交算到确认完成。超时指处理中且已过预计上门时间。',
 }
 const hint =
   tips[key] || (stat ? '资产为当前快照，费用按账期、工单按提交月统计。欠费仅含逾期未缴金额。' : '')
@@ -227,7 +322,21 @@ const describe: Record<string, string> = {
 }
 </script>
 <template>
+  <div v-if="stages[key]" class="panel stages">
+    <button
+      v-for="t in ['', ...stages[key]]"
+      :class="{ picked: filters.状态 === t && !open }"
+      @click="pickStage(t)"
+    >
+      <span>{{ t || '全部记录' }}</span><strong>{{
+        t ? counts.filter((r) => r.data.状态 === t).length : counts.length
+      }}</strong>
+    </button>
+  </div>
   <div class="panel search-panel">
+    <button v-if="submitted" class="blue" @click="submitted = ''">{{ submitted }} 提交 ×</button
+    ><button v-if="before" class="blue" @click="before = ''">{{ before }} 之前 ×</button
+    ><button class="blue" v-if="assetId" @click="assetId = ''">{{ assetId }} ×</button>
     <label class="lookup"
       ><Search :size="16" /><input
         v-model="query"
@@ -241,9 +350,46 @@ const describe: Record<string, string> = {
       <option value="">全部{{ label }}</option>
       <option v-for="x in values" :value="x">{{ x }}</option>
     </select>
-    <label v-if="key === 'jobs'"><input type="checkbox" v-model="open" />未完成</label>
+    <label v-if="key === 'jobs' || key === 'issues'"
+      ><input type="checkbox" v-model="open" />未完成</label
+    >
     <button class="btn" @click="reset"><RotateCcw :size="14" />重置</button>
   </div>
+  <section class="contracts" v-if="key === 'performance' && filtered.length">
+    <div class="panel" v-for="r in shown">
+      <h2>
+        {{ r.data.维修单位
+        }}<button
+          class="blue"
+          @click="
+            router.push({ path: path('jobs'), query: { provider: r.data.维修单位, submitted: month } })
+          "
+        >
+          查看工单 ›
+        </button>
+      </h2>
+      <div class="service">
+        <div>
+          <strong>{{ r.data.已完成 }}</strong> / {{ r.data.现有工单 }} 单完成
+        </div>
+        <span>{{ r.data.平均评分 }}</span>
+      </div>
+      <div class="track">
+        <i
+          v-for="(t, j) in ['已完成', '待确认', '待审核', '处理中', '待接单']"
+          :title="t + ' ' + r.data[t]"
+          :style="{
+            background: ['#11ab94', '#57c5bf', '#317de5', '#85bafa', '#efaa4c'][j],
+            width: (100 * Number(r.data[t])) / Math.max(1, Number(r.data.现有工单)) + '%',
+          }"
+        />
+      </div>
+      <small
+        >待接单 {{ r.data.待接单 }}　处理中 {{ r.data.处理中 }}　待审核 {{ r.data.待审核 }}　待确认
+        {{ r.data.待确认 }}</small
+      >
+    </div>
+  </section>
   <div class="panel ledger">
     <div class="commands">
       <h2>
@@ -256,9 +402,9 @@ const describe: Record<string, string> = {
         v-if="batch"
         class="btn"
         :disabled="!selected.length"
-        @click="launch('批量催缴', selected.join(','))"
+        @click="launch(allocation ? '批量划网' : '批量催缴', selected.join(','))"
       >
-        <BellRing :size="15" />批量催缴 {{ selected.length || '' }}
+        <BellRing :size="15" />{{ allocation ? '批量划网' : '批量催缴' }} {{ selected.length || '' }}
       </button>
       <button class="btn" :disabled="!filtered.length" @click="download">
         <Download :size="15" />导出
@@ -277,7 +423,7 @@ const describe: Record<string, string> = {
             <th v-if="batch">
               <input
                 type="checkbox"
-                aria-label="选择本页可催缴账单"
+                :aria-label="allocation ? '选择本页可划网资产' : '选择本页可催缴账单'"
                 :disabled="!selectable.length"
                 :checked="!!selectable.length && selectable.every((i) => selected.includes(i))"
                 @change="
@@ -303,7 +449,7 @@ const describe: Record<string, string> = {
                 type="checkbox"
                 v-model="selected"
                 :value="r.id"
-                :disabled="!r.actions.includes('催缴')"
+                :disabled="!r.actions.includes(allocation ? '划网' : '催缴')"
               />
             </td>
             <td v-for="c in columns" :title="r.data[c]">
@@ -311,15 +457,21 @@ const describe: Record<string, string> = {
                 v-if="c === '状态'"
                 class="badge"
                 :class="
-                  /已缴|启用|通过|可核验|已完成|已绑定|已发布|已核对|已授权/.test(r.data[c])
+                  /已解决|在线|已缴|启用|通过|可核验|已完成|已绑定|已发布|已核对|已授权/.test(r.data[c])
                     ? 'ok'
                     : /待|处理中/.test(r.data[c])
                       ? 'warn'
-                      : /逾期|异常|争议|拒绝|差异|失效/.test(r.data[c])
+                      : /离线|逾期|异常|争议|拒绝|差异|失效/.test(r.data[c])
                         ? 'red'
                         : ''
                 "
-                >{{ r.data[c] }}</span><span v-else>{{ r.data[c] || '—' }}</span>
+                >{{ r.data[c] }}</span><button
+                v-else-if="c === columns[0]"
+                class="blue titlecell"
+                @click="launch('详情', r.id)"
+              >
+                {{ r.data[c] }}</button
+              ><span v-else>{{ r.data[c] || '—' }}</span>
             </td>
             <td>
               <button class="blue" @click="launch('详情', r.id)">详情</button
@@ -357,13 +509,23 @@ const describe: Record<string, string> = {
     </div>
   </div>
   <div v-if="modal" class="pc-overlay" @click.self="modal = ''">
-    <div role="dialog" class="pc-modal">
+    <div role="dialog" class="pc-modal" :class="{ wide: key === 'grids' && modal === '详情' }">
       <h2>
         {{ modal === '详情' ? labels[key] + '详情' : modal
         }}<button aria-label="关闭弹窗" @click="modal = ''"><X :size="19" /></button>
       </h2>
       <template v-if="modal === '详情' && active">
-        <dl>
+        <GridDetail v-if="key === 'grids'" :grid="active" />
+        <div class="related" v-else>
+          <button
+            class="blue"
+            v-for="l in related(active.data)"
+            @click="router.push({ path: path(l.key), query: l.q })"
+          >
+            {{ labels[l.key] }}{{ key === 'payments' && l.q.id ? ' · ' + l.q.id : '' }} ›
+          </button>
+        </div>
+        <dl v-if="key !== 'grids'">
           <template v-for="(v, k) in active.data"
             ><dt>{{ k }}</dt>
             <dd>{{ v || '—' }}</dd></template
@@ -387,6 +549,9 @@ const describe: Record<string, string> = {
         <p v-if="active" class="subject">
           {{ Object.values(active.data).slice(0, 3).join(' · ') }} {{ active.data.应收 || '' }}
         </p>
+        <p v-if="modal === '批量划网'">
+          已选 {{ selected.length }} 处资产。请确认全部位于同一社区，且无在办事项。
+        </p>
         <p v-if="modal === '批量催缴'">
           已选 {{ selected.length }} 笔，共
           {{ money(sum(db.bills.filter((b) => selected.includes(b.id)))) }}
@@ -396,7 +561,7 @@ const describe: Record<string, string> = {
         <div class="fields">
           <label v-for="f in formFields"
             ><span>{{ f.name }}</span>
-            <select v-if="f.type === 'select'" v-model="form[f.name]" required>
+            <select v-if="f.type === 'select'" v-model="form[f.name]" :required="!f.optional">
               <option v-if="!f.options?.length" value="">暂无符合条件的选项</option>
               <option v-for="[v, t] in f.options" :value="v">{{ t }}</option>
             </select>
@@ -436,6 +601,94 @@ const describe: Record<string, string> = {
   </div>
 </template>
 <style scoped>
+.contracts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.service {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 15px 0 6px;
+  color: #627993;
+}
+.service strong {
+  color: #083f74;
+  font-size: 1.7em;
+}
+.service span {
+  color: #b76610;
+}
+.track {
+  display: flex;
+  background: #ebf1fa;
+  height: 9px;
+  overflow: hidden;
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+.contracts button {
+  font-size: 0.8em;
+  font-weight: 400;
+}
+
+.pc .wide {
+  width: 980px;
+}
+.pc .stages {
+  display: flex;
+  padding: 10px;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.pc .stages button {
+  flex: 1;
+  white-space: nowrap;
+  text-align: left;
+  padding: 11px 16px;
+  background: #f6f9fd;
+  color: #52647e;
+  border-radius: 7px;
+}
+.pc .stages strong {
+  display: block;
+  font-size: 1.6em;
+  color: #203754;
+}
+.pc .stages .picked {
+  background: #e6f2ff;
+  box-shadow: inset 0 0 0 1px #b9dafe;
+}
+.pc .stages .picked strong {
+  color: #166ed0;
+}
+.related {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.titlecell {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.pc td:last-child {
+  white-space: normal;
+  min-width: 105px;
+  max-width: 240px;
+}
+.pc td:last-child button {
+  white-space: nowrap;
+  margin: 2px 11px 2px 0;
+}
+dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .search-panel,
 .commands,
 .paginator,

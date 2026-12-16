@@ -72,7 +72,7 @@ router.beforeEach((to) => {
   }
   const s = useApp()
   if (to.path === '/login') return true
-  if (!s.logged) return '/login'
+  if (!s.logged || !s.validAccount) return '/login'
   const e = to.meta.entity as
     'bills' | 'assets' | 'visits' | 'messages' | 'jobs' | 'notices' | 'grids' | 'devices' | undefined
   if (

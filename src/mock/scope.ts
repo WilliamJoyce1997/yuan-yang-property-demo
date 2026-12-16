@@ -1,10 +1,21 @@
 import { type DB, type Actor, roles, requireId, isAdmin, overdue, day } from '../shared/domain'
 import { directory } from './grid'
-export function scope(d: DB, r: Actor) {
+export function scope(d: DB, r: Actor, account?: string) {
   const county = r === '总管理员'
   const me = county
       ? { id: 'admin', role: r, name: r, phone: '', zone: '元阳县' }
-      : requireId(d.users, ['U1', 'C1', 'T1', 'P1'][roles.indexOf(r)]),
+      : requireId(
+          d.users,
+          (account &&
+          d.users.some(
+            (u) =>
+              u.id === account &&
+              u.role === r &&
+              [roles[1], roles[2], roles[3]].some((role) => role === r),
+          )
+            ? account
+            : '') || ['U1', 'C1', 'T1', 'P1'][roles.indexOf(r)],
+        ),
     admin = isAdmin(r),
     resident = r === roles[0],
     provider = r === roles[3]
@@ -14,11 +25,13 @@ export function scope(d: DB, r: Actor) {
   const allowed = catalog.grids.filter(
     (g) =>
       county ||
-      (r === roles[2] && g.town === me.zone) ||
-      (r === roles[1] && g.community === me.zone && g.members.includes(me.id)),
+      (!('disabled' in me && me.disabled) &&
+        g.active &&
+        ((r === roles[2] && g.town === me.zone) ||
+          (r === roles[1] && g.community === me.zone && g.members.includes(me.id)))),
   )
-  const assets = catalog.assets.filter((a) =>
-    resident ? bound(a.id) : allowed.some((g) => g.id === a.grid),
+  const assets = catalog.assets.filter(
+    (a) => county || (resident ? bound(a.id) : allowed.some((g) => g.id === a.grid)),
   )
   const has = (x: { a: string }) => assets.some((a) => a.id === x.a)
   const mine = (x: { a: string; user: string }) => has(x) && (admin || x.user === me.id)
@@ -41,10 +54,10 @@ export function scope(d: DB, r: Actor) {
     provider ? jobs.some((j) => j.a === a.id) : assets.includes(a),
   )
   const grids = catalog.grids
-    .filter((g) => related.some((a) => a.grid === g.id))
+    .filter((g) => (admin ? allowed.includes(g) : related.some((a) => a.grid === g.id)))
     .map((g) => (admin ? g : { ...g, members: [] }))
   const devices = catalog.devices
-    .filter((dev) => !provider && assets.some((a) => a.estate === dev.estate))
+    .filter((dev) => !provider && !dev.disabled && assets.some((a) => a.estate === dev.estate))
     .map((dev) => ({ ...dev, grids: dev.grids.filter((id) => grids.some((g) => g.id === id)) }))
   return {
     grids,

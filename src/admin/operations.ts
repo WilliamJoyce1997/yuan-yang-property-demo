@@ -10,6 +10,9 @@ import {
   stamp,
   uid,
 } from '../shared/domain'
+import { countyAction } from './county'
+import { completeSnapshot, headOf } from '../mock/grid'
+import { cycleMonths } from '../shared/domain'
 import { execute } from '../mock/actions'
 
 import {
@@ -34,11 +37,22 @@ function validAmount(n: number) {
   check(Number.isSafeInteger(n) && n > 0, '请核对金额，账单至少为一分')
   return n
 }
-function issue(d: DB, a: Asset, month: string) {
-  check(
-    !a.disabled && !d.bills.some((b) => b.a === a.id && b.month === month),
-    '该资产已停用或本账期已出账',
+function available(d: DB, a: Asset, month: string) {
+  const index = (s: string) => Number(s.slice(0, 4)) * 12 + Number(s.slice(5))
+  const rule = tariffs(d)
+    .filter((t) => t.type === a.type && t.start <= month)
+    .sort((a, b) => b.start.localeCompare(a.start))[0]
+  const start = index(month),
+    end = start + cycleMonths(rule?.cycle)
+  return (
+    !a.disabled &&
+    !d.bills.some(
+      (b) => b.a === a.id && index(b.month) < end && index(b.month) + cycleMonths(b.rule.cycle) > start,
+    )
   )
+}
+function issue(d: DB, a: Asset, month: string) {
+  check(available(d, a, month), '该资产已停用或本账期已出账')
   const t = tariffs(d)
     .filter((t) => t.type === a.type && t.start <= month)
     .sort((a, b) => b.start.localeCompare(a.start))[0]
@@ -49,9 +63,9 @@ function issue(d: DB, a: Asset, month: string) {
     rate: t.rate,
     factor: a.state === '空置' ? t.factor : 1,
     state: a.state,
-    cycle: '月',
+    cycle: t.cycle || '月',
   }
-  const due = day(+new Date(+month.slice(0, 4), +month.slice(5), 0))
+  const due = day(+new Date(+month.slice(0, 4), +month.slice(5) + cycleMonths(rule.cycle) - 1, 0))
   const bill = {
     id: uid('WY'),
     month,
@@ -71,7 +85,9 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
   const ids = id.split(','),
     time = stamp()
   const batch = action === '批量催缴'
-  if (!batch && !addActions[key]?.includes(action))
+  if (action === '批量划网')
+    check(key === 'allocation' && ids.every((x) => source.assets.some((a) => a.id === x && !a.disabled)))
+  if (action !== '批量划网' && !batch && !addActions[key]?.includes(action))
     check(
       records(source, key)
         .find((r) => r.id === id)
@@ -96,6 +112,7 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
       check(/^20\d\d-\d\d-\d\d$/.test(x) && day(Date.parse(x + 'T00:00')) === x, '日期无效')
   }
   switch (action) {
+    case '重试授权':
     case '通过绑定':
     case '拒绝绑定':
     case '通过预约':
@@ -112,6 +129,7 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
     case '受理':
     case '派单':
     case '改派':
+    case '管理确认':
     case '审核通过':
     case '审核退回':
       return execute(source, admin, {
@@ -125,9 +143,16 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
     case '批量催缴':
       return execute(source, admin, { op: '催缴', ids, result: f.处理结果, next: f.下次跟进 })
   }
-  const d: DB = structuredClone(source)
+  const d: DB = completeSnapshot(structuredClone(source))
   d.orgs ??= orgs(d)
   d.tariffs ??= tariffs(d)
+  if (
+    ['grids', 'leaders', 'staff', 'allocation', 'devices', 'issues', 'accounts', 'leases'].includes(
+      key,
+    ) ||
+    action === '划网'
+  )
+    return countyAction(d, key, action, id, f)
   let result = '操作成功',
     note = action + ' · ' + labels[key]
   const index = hierarchy.indexOf(key)
@@ -158,6 +183,17 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
       )
       if (org) {
         const old = org.name
+        for (const g of d.areas!) {
+          if (index === 0 && g.town === old) g.town = name
+          if (index === 1 && g.community === old) g.community = name
+        }
+        for (const u of d.terminals!) {
+          if (index === 0 && u.town === old) u.town = name
+          if (index === 2 && u.estate === old) {
+            u.estate = name
+            if (u.gate === old + '南门') u.gate = name + '南门'
+          }
+        }
         linked.forEach((a) => (a[locationKeys[index]] = name))
         if (index !== 3) {
           d.users.filter((u) => u.zone === old).forEach((u) => (u.zone = name))
@@ -172,12 +208,14 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
         org.name = name
       } else {
         id = uid('ORG')
-        tree.push({ id, kind: key, name, parent, enabled: true })
+        tree.push({ id, kind: key, name, parent, enabled: index !== 0 })
       }
     } else if (org) {
+      if (index === 0 && action === '启用') check(headOf(d, org.name), '请先配置乡镇负责人')
       if (action !== '启用')
         check(
-          !linked.length &&
+          !d.areas!.some((x) => x.town === org.name || x.community === org.name) &&
+            !linked.length &&
             !tree.some((o) => o.parent === id) &&
             (index === 3 ||
               (!d.users.some((u) => u.zone === org.name) &&
@@ -216,6 +254,7 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
         lease: '待同步',
         note: '',
       }
+      a.grid = ''
       d.assets.unshift(a)
     }
     check(a)
@@ -235,7 +274,11 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
   } else if (key === 'people') {
     const u = byId(d.users, id)
     if (action === '删除') {
-      check(!d.bindings.some((b) => b.user === id) && !d.assets.some((a) => a.owner === id))
+      check(
+        !d.bills.some((b) => b.user === id) &&
+          !d.bindings.some((b) => b.user === id) &&
+          !d.assets.some((a) => a.owner === id),
+      )
       d.users = d.users.filter((x) => x.id !== id)
     } else {
       check(!d.users.some((x) => x.id !== id && x.phone === f.演示电话), '手机号已存在')
@@ -247,14 +290,6 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
         d.users.unshift({ id, name: f.姓名, phone: f.演示电话, role: '群众', zone: '本人' })
       }
     }
-  } else if (key === 'accounts') {
-    const u = requireId(d.users, id)
-    note += ' ' + u.zone + ' → ' + f.管理范围
-    u.zone = f.管理范围
-  } else if (key === 'issues') {
-    const i = requireId(d.issues, id)
-    i.state = '已解决'
-    i.reply = f.原因
   } else if (key === 'rules') {
     const ts = (d.tariffs = tariffs(d))
     check(!ts.some((t) => t.type === f.物业类型 && t.start === f.生效账期), '同类规则在该账期已存在')
@@ -264,6 +299,7 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
       id,
       type: f.物业类型,
       start: f.生效账期,
+      cycle: f.计费周期 || '月',
       rate: positive(f.演示单价),
       factor: positive(f.空置系数),
     })
@@ -273,8 +309,10 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
       const homes = d.assets.filter(
         (a) =>
           !a.disabled &&
-          (f.出账范围 === '全县' || a.estate === f.出账范围) &&
-          !d.bills.some((b) => b.month === f.账期 && b.a === a.id),
+          (f.出账范围 === '全县' ||
+            a.estate === f.出账范围 ||
+            d.areas!.some((g) => g.id === a.grid && '网格 · ' + g.name === f.出账范围)) &&
+          available(d, a, f.账期),
       )
       check(homes.length, '该范围无可出账资产，请检查账期')
       id = homes.map((a) => issue(d, a, f.账期)).join(',')
@@ -284,6 +322,7 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
       check(!b.paid)
       if (action === '登记收款') {
         check(!b.hold)
+        check(!d.payments.some((p) => p.receipt === f.收款凭据.trim()), '凭据编号已登记')
         b.paid = time
         d.payments.unshift({
           id: uid('ZF'),
@@ -293,6 +332,9 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
           time,
           amount: b.amount,
           channel: '线下登记',
+          collector: admin,
+          receipt: f.收款凭据.trim(),
+          remark: f.收款备注,
         })
         for (const n of d.reminders.filter((n) => n.bill === id)) {
           n.result = '已缴费销项'
@@ -329,11 +371,13 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
         const b = requireId(d.bills, i)
         check(b.paid)
         b.paid = ''
+        for (const n of d.reminders.filter((n) => n.bill === i && n.result === '已缴费销项'))
+          n.result = '退款待跟进'
       })
       note += ' ' + money(p.amount) + ' · ' + f.原因
       notify(p.user, '模拟退款完成', '关联账单已恢复待缴', '/payments', p.a)
     } else {
-      check(+f.渠道金额 >= 0)
+      check(Number.isFinite(+f.渠道金额) && +f.渠道金额 >= 0)
       p.checked = Math.round(+f.渠道金额 * 100) === p.amount ? '已核对' : '金额差异'
       note += ' ' + p.checked + ' · ' + f.渠道金额
       result = p.checked
@@ -398,6 +442,7 @@ export function operate(source: DB, key: string, action: string, id = '', f: Fie
       } else {
         id = uid('P')
         d.vendors.push({ ...data, id, approved: false })
+        d.users.push({ id, name: data.person, phone: data.phone, role: '维修服务商', zone: data.name })
       }
     } else if (v) {
       if (action === '停用' || action === '启用') {

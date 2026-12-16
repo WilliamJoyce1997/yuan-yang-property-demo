@@ -38,13 +38,26 @@ export const useApp = defineStore('demo', () => {
   } catch {
     say('浏览器存储不可用，请检查站点设置')
   }
-  const v = computed(() => scope(db.value, role.value))
-  function login(r: Role) {
+  const staff = ref(sessionStorage.getItem('yy-staff') || '')
+  const v = computed(() => scope(db.value, role.value, staff.value))
+  const validAccount = computed(() => {
+    const me = v.value.me
+    if (role.value === roles[0]) return true
+    if (staff.value && me.id !== staff.value) return false
+    return (
+      !('disabled' in me && me.disabled) &&
+      !!me.zone &&
+      (!v.value.provider || v.value.vendors.some((p) => p.id === me.id && p.approved))
+    )
+  })
+  function login(r: Role, id = '') {
     if (!roles.includes(r)) return
+    staff.value = id
     role.value = r
     logged.value = true
     try {
       sessionStorage.setItem('yy-role', r)
+      sessionStorage.setItem('yy-staff', id)
     } catch {
       say('身份仅在当前页面有效')
     }
@@ -57,14 +70,14 @@ export const useApp = defineStore('demo', () => {
   }
   function run(c: Command, quiet = false) {
     try {
-      if (!logged.value) return
+      if (!logged.value || !validAccount.value) return
       const saved = localStorage.getItem(key)
       if (saved && saved !== JSON.stringify(db.value)) {
         db.value = completeSnapshot(JSON.parse(saved))
         say('数据已变化，请重新核对')
         return
       }
-      const { d, id, result } = execute(db.value, role.value, c)
+      const { d, id, result } = execute(db.value, role.value, c, Date.now(), staff.value)
       save(d)
       if (!quiet) say(result)
       return { id, result }
@@ -76,7 +89,7 @@ export const useApp = defineStore('demo', () => {
   window.addEventListener('storage', (e) => {
     if (e.key !== key || !e.newValue) return
     try {
-      const fresh: DB = JSON.parse(e.newValue)
+      const fresh: DB = JSON.parse(localStorage.getItem(key) || e.newValue)
       if (fresh.version !== version || !fresh.assets?.length || !fresh.bills) return
       db.value = completeSnapshot(fresh)
       now.value = Date.now()
@@ -120,6 +133,7 @@ export const useApp = defineStore('demo', () => {
     return result
   }
   return {
+    validAccount,
     externalRevision,
     adminCommit,
     adminData: computed(() => db.value),

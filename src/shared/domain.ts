@@ -5,8 +5,22 @@ export const steps = ['待受理', '待派发', '待接单', '处理中', '待�
 export type Stage = (typeof steps)[number]
 export type Actor = Role | '总管理员'
 export type Org = { id: string; kind: string; name: string; parent: string; enabled: boolean }
-export type Tariff = { id: string; type: string; rate: number; factor: number; start: string }
-export type User = { id: string; name: string; phone: string; role: Role; zone: string }
+export type Tariff = {
+  cycle?: string
+  id: string
+  type: string
+  rate: number
+  factor: number
+  start: string
+}
+export type User = {
+  disabled?: boolean
+  id: string
+  name: string
+  phone: string
+  role: Role
+  zone: string
+}
 export type Grid = {
   id: string
   name: string
@@ -21,6 +35,10 @@ export type Grid = {
 }
 export type DeviceState = '在线' | '离线' | '异常'
 export type Device = {
+  disabled?: boolean
+  maker?: string
+  model?: string
+  kind?: string
   id: string
   estate: string
   gate: string
@@ -84,6 +102,7 @@ export type Payment = {
   user: string
 }
 export type Reminder = {
+  operator?: string
   id: string
   a: string
   bill: string
@@ -93,6 +112,7 @@ export type Reminder = {
   next: string
 }
 export type VisitInput = {
+  device?: string
   a: string
   name: string
   phone: string
@@ -123,6 +143,7 @@ export type Log = {
   gate: string
 }
 export type History = {
+  operator?: string
   time: string
   by: Actor
   from: Stage | ''
@@ -195,6 +216,7 @@ export type Report = {
   device?: string
 }
 export type Issue = {
+  handler?: string
   category?: string
   urgency?: string
   location?: string
@@ -212,6 +234,18 @@ export type Issue = {
   reply: string
 }
 export type DB = {
+  areas?: Pick<Grid, 'id' | 'name' | 'town' | 'community' | 'note' | 'active'>[]
+  terminals?: Omit<Device, 'state' | 'last' | 'grids'>[]
+  changes?: {
+    id: string
+    time: string
+    kind: string
+    target: string
+    before: string
+    after: string
+    note: string
+  }[]
+
   orgs?: Org[]
   gridMembers?: Record<string, string[]>
   equipment?: Record<string, { state: DeviceState; last: string }>
@@ -235,7 +269,7 @@ export type DB = {
   vendors: Vendor[]
   notices: Notice[]
   messages: Message[]
-  audit: { id: string; by: Actor; time: string; action: string; object: string }[]
+  audit: { id: string; operator?: string; by: Actor; time: string; action: string; object: string }[]
 }
 const hex = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('')
@@ -250,7 +284,9 @@ export const money = (n: number) =>
 export const mask = (s: string) => s.slice(0, 3) + '****' + s.slice(-4)
 export const address = (a?: Asset) => (a ? a.estate + ' ' + a.building + a.room : '暂无绑定房屋')
 export const overdue = (b: Bill, date = day()) => !b.paid && b.due < date
-export const charge = (r: Bill['rule']) => Math.round(r.base * r.rate * r.factor * 100)
+export const charge = (r: Bill['rule']) =>
+  Math.round(r.base * r.rate * r.factor * cycleMonths(r.cycle) * 100)
+export const cycleMonths = (cycle?: string) => (cycle === '季度' ? 3 : cycle === '年' ? 12 : 1)
 export const visitState = (v: Visit, t = Date.now()) =>
   ['已使用', '已撤销', '审核拒绝'].includes(v.status)
     ? v.status

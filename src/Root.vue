@@ -11,6 +11,11 @@ const app = useApp()
 watch(
   () => app.externalRevision,
   () => {
+    if (!pc.value && app.logged && !app.validAccount && route.path !== '/login') {
+      app.say('管理职责已变更，请重新选择身份')
+      router.replace('/login')
+      return
+    }
     const entity = route.meta.entity as
       'bills' | 'assets' | 'visits' | 'messages' | 'jobs' | 'notices' | 'grids' | 'devices' | undefined
     if (

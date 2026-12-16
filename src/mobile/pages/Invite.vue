@@ -16,8 +16,19 @@ const a = ref(s.v.current?.id || ''),
   num = ref(1),
   reason = ref(''),
   method = ref<'随机密码' | '二维码通行'>('随机密码')
-const device = computed(() =>
-  s.v.devices.find((u) => u.estate === s.v.assets.find((x) => x.id === a.value)?.estate),
+const units = computed(() =>
+  s.v.devices.filter((u) =>
+    s.v.assets.some((x) => x.id === a.value && x.estate === u.estate && u.grids.includes(x.grid!)),
+  ),
+)
+const selected = ref('')
+const device = computed(() => units.value.find((u) => u.id === selected.value) || units.value[0])
+watch(
+  units,
+  (list) => {
+    if (!list.some((u) => u.id === selected.value)) selected.value = list[0]?.id || ''
+  },
+  { immediate: true },
 )
 watch(
   device,
@@ -40,6 +51,7 @@ function submit() {
       num: num.value,
       reason: reason.value,
       method: method.value,
+      device: device.value?.id,
       start: Date.parse(date.value + 'T' + start.value),
       end: Date.parse(date.value + 'T' + end.value),
     },
@@ -90,10 +102,17 @@ function submit() {
     </section>
     <section>
       <h3>通行方式</h3>
-      <p>{{ device?.gate }} · {{ device?.name }}</p>
-      <small
+      <select v-if="units.length > 1" aria-label="通行门区" v-model="selected">
+        <option v-for="u in units" :value="u.id">{{ u.gate }}</option>
+      </select>
+      <p v-if="!device">该区域暂无启用的门禁设备</p>
+      <p v-if="device">{{ device?.gate }} · {{ device?.name }}</p>
+      <small v-if="device"
         >模拟设备{{ device?.state }} ·
-        {{ device?.methods.length === 1 ? '仅支持二维码' : '' }} 签发后需取得门禁授权</small
+        {{
+          device?.methods.length === 1 ? '仅支持' + device.methods[0] : ''
+        }}
+        签发后需取得门禁授权</small
       >
       <div class="row">
         <button
@@ -114,7 +133,7 @@ function submit() {
       }}，可在设置切换场景。请填写虚构资料。
     </div>
     <div class="dock">
-      <button class="primary" @click="submit">
+      <button class="primary" :disabled="!device" @click="submit">
         <Icon name="QrCode" />{{ s.v.review ? '提交预约' : '生成通行凭证' }}
       </button>
     </div></template

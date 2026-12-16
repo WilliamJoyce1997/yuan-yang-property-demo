@@ -80,9 +80,9 @@ function activeCode(d: DB, method: string) {
   return code
 }
 // Mutate a private draft only. A failed check discards the entire transaction.
-export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
+export function execute(original: DB, r: Actor, c: Command, now = Date.now(), account?: string) {
   const d: DB = completeSnapshot(JSON.parse(JSON.stringify(original))),
-    v = scope(d, r),
+    v = scope(d, r, account),
     time = stamp(now)
   const { me, resident, admin, provider } = v
   let result = '操作成功',
@@ -94,7 +94,8 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
     const asset = requireId(d.assets, a)
     for (const u of d.users.filter(
       (u) =>
-        (u.role === roles[1] &&
+        (!u.disabled &&
+          u.role === roles[1] &&
           u.zone === asset.community &&
           (d.gridMembers?.[asset.grid!]?.includes(u.id) ?? true)) ||
         (u.role === roles[2] && u.zone === asset.town),
@@ -112,7 +113,9 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         result: '已撤销',
       })
   }
-  const mobileManager = r === roles[1] || r === roles[2]
+  const mobileManager = admin
+  if (provider) check(v.vendors[0]?.approved, '服务商已停用')
+  check(!('disabled' in me && me.disabled), '账号已停用')
   switch (c.op) {
     case '线下收款': {
       check(r === roles[2], '仅乡镇负责人可登记')
@@ -211,9 +214,15 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         check(c.text?.trim(), '请填写处理或上报意见')
         if (c.op === '上报乡镇') {
           check(r === roles[1])
+          x.handler = d.users.find(
+            (u) => u.role === roles[2] && u.zone === requireId(v.assets, x.a).town && !u.disabled,
+          )?.id
           x.state = '待乡镇处理'
           managers('系统消息', '社区上报待协调', '/issues?id=' + x.id, x.a, x.location)
-        } else x.state = '已解决'
+        } else {
+          x.state = '已解决'
+          x.handler = me.id
+        }
         x.reply = c.text!
         track(x, me.name, time, c.op, x.reply)
       }
@@ -230,7 +239,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
       check(mobileManager)
       const x = requireId(v.visits, id)
       check(x.status === '异常' && x.code && x.end > now, '凭证不可重新授权')
-      const u = deviceFor(v.devices, requireId(v.assets, x.a))
+      const u = deviceFor(v.devices, requireId(v.assets, x.a), x.device)
       result = grant(d, x, u, time)
       notify(x.user, '访客消息', '模拟门禁' + result, x.name, '/pass/' + id, x.a)
       break
@@ -279,7 +288,16 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         check(!b.paid && !b.hold)
         b.hold = '存在争议'
         a = b.a
-        d.reminders.unshift({ id: uid(), a, bill: id, time, by: r, result: '存在争议', next: '' })
+        d.reminders.unshift({
+          id: uid(),
+          a,
+          bill: id,
+          time,
+          by: r,
+          operator: me.name,
+          result: '存在争议',
+          next: '',
+        })
       }
       const asset = requireId(v.assets, a)
       if (c.op === '维护') asset.note = c.text
@@ -309,6 +327,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
             (c.op === '上报' && x.state === '已复核待协调')),
       )
       track(x, me.name, time, c.op, c.text)
+      x.handler = c.op === '上报' ? 'admin' : me.id
       x.state = c.op === '上报' ? '已上报县级' : '已复核待协调'
       x.reply = c.text
       break
@@ -356,6 +375,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
             a: b.a,
             time,
             by: r,
+            operator: me.name,
             result: c.result,
             next: c.next,
           })
@@ -405,7 +425,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         ),
         '该访客在此时段已预约，请先撤销原预约',
       )
-      const device = deviceFor(v.devices, a)
+      const device = deviceFor(v.devices, a, x.device)
       check(device.methods.includes(x.method), '当前设备不支持该通行方式')
       id = uid('FK')
       d.visits.unshift({
@@ -442,7 +462,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         check(admin && visitState(x, now) === '待审核')
         if (c.op === '通过预约') {
           x.code = activeCode(d, x.method)
-          result = grant(d, x, deviceFor(v.devices, requireId(v.assets, x.a)), time)
+          result = grant(d, x, deviceFor(v.devices, requireId(v.assets, x.a), x.device), time)
         } else x.status = '审核拒绝'
       }
       notify(x.user, '访客消息', '访客申请' + x.status, x.name + ' · ' + x.reason, '/pass/' + id, x.a)
@@ -451,9 +471,12 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
     case '核验': {
       check(admin && c.code.trim(), '请输入凭证')
       const x = v.visits.find((x) => x.code === c.code.trim())
-      const gateAsset = v.assets.find((a) => a.estate + '南门' === c.gate)
+      const gateDevice = v.devices.find((u) => u.gate === c.gate)
+      const gateAsset = v.assets.find(
+        (a) => a.estate === gateDevice?.estate && !!a.grid && gateDevice?.grids.includes(a.grid),
+      )
       check(gateAsset, '请选择辖区门区')
-      const device = deviceFor(v.devices, gateAsset)
+      const device = deviceFor(v.devices, gateAsset, gateDevice?.id)
       result = inspect(x, device, now, c.fault)
       if (device.state === '在线' && !c.fault)
         (d.equipment ??= {})[device.id] = { state: '在线', last: time }
@@ -621,6 +644,7 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
         from,
         to,
         by: r,
+        operator: me.name,
         time,
         action,
         proof: act === '提交完工' ? [...j.after] : undefined,
@@ -639,7 +663,14 @@ export function execute(original: DB, r: Actor, c: Command, now = Date.now()) {
     default:
       throw Error('未授权操作')
   }
-  d.audit.unshift({ id: uid(), action: c.op === '工单' ? c.act : c.op, by: r, time, object: id })
+  d.audit.unshift({
+    id: uid(),
+    operator: me.name,
+    action: c.op === '工单' ? c.act : c.op,
+    by: r,
+    time,
+    object: id,
+  })
   d.updated = time
   return { d, id, result }
 }

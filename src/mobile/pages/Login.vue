@@ -1,13 +1,28 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { roles, type Role } from '../../shared/domain'
 import { useApp } from '../../stores/app'
 import { router, home } from '../../router'
 import Icon from '../components/Icon.vue'
 const s = useApp(),
   chosen = ref<Role>(s.logged ? s.role : roles[0])
+const options = computed(() =>
+  [roles[1], roles[2], roles[3]].some((r) => chosen.value === r)
+    ? s.adminData.users.filter(
+        (u) =>
+          u.role === chosen.value &&
+          !u.disabled &&
+          u.zone &&
+          (u.role !== roles[3] || s.adminData.vendors.some((v) => v.id === u.id && v.approved)),
+      )
+    : [],
+)
+const staff = ref('')
+watch(options, (x) => (staff.value = x[0]?.id || ''), { immediate: true })
 function enter() {
-  s.login(chosen.value)
+  if ([roles[1], roles[2], roles[3]].some((r) => chosen.value === r) && !staff.value)
+    return s.say('暂无授权人员')
+  s.login(chosen.value, staff.value)
   router.replace(home())
 }
 </script>
@@ -38,6 +53,9 @@ function enter() {
     </button>
   </section>
   <div class="pad center">
+    <select v-if="options.length > 1" v-model="staff" aria-label="演示人员" style="margin-bottom: 10px">
+      <option v-for="u in options" :value="u.id">{{ u.zone }} · {{ u.name }}</option>
+    </select>
     <button class="primary full" @click="enter"><Icon name="CirclePlay" />进入演示</button>
     <p><Icon name="Info" class="blue" :size="16" /> 当前为演示环境，所有账号及业务数据均为模拟数据。</p>
     <small>进入平台后可在个人中心切换演示身份。</small>

@@ -1,578 +1,723 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
-  Building,
+  Layers3,
+  Landmark,
+  Building2,
   UsersRound,
-  House,
-  ReceiptText,
   Wallet,
-  Clock3,
   ChartPie,
-  Wrench,
+  ReceiptText,
+  Clock3,
+  ChevronRight,
+  MapPin,
   ArrowUpRight,
 } from 'lucide-vue-next'
 import { useApp } from '../stores/app'
-import { metrics, scope } from '../mock/scope'
-import { day, money, steps } from '../shared/domain'
+import { day, money } from '../shared/domain'
+import { directory, headOf } from '../mock/grid'
 import { path } from './menu'
+import { summary, delayed } from './indicators'
+import { orgs } from './records'
+defineProps<{ analysis: boolean }>()
 const s = useApp(),
-  db = computed(() => s.adminData),
-  v = computed(() => scope(db.value, '总管理员'))
-const months = computed(() =>
-  Array.from(new Set(v.value.bills.map((b) => b.month)))
-    .sort()
-    .reverse(),
+  d = computed(() => s.adminData),
+  router = useRouter(),
+  route = useRoute()
+const town = ref(String(route.query.town || '')),
+  grid = ref(String(route.query.grid || '')),
+  type = ref(String(route.query.type || ''))
+const months = computed(() => [...new Set(d.value.bills.map((b) => b.month))].sort().reverse())
+const month = ref(
+  String(route.query.month || months.value.find((m) => m <= day().slice(0, 7)) || months.value[0]),
 )
-const month = ref(months.value.find((x) => x <= day().slice(0, 7)) || months.value[0]),
-  m = computed(() => metrics(v.value, '', month.value, s.now))
+const towns = computed(() =>
+  orgs(d.value)
+    .filter((o) => o.kind === 'towns' && o.enabled)
+    .map((o) => o.name),
+)
+const groups = computed(() =>
+  directory(d.value).grids.filter((g) => g.active && (!town.value || g.town === town.value)),
+)
+const base = computed(() => ({ town: town.value, grid: grid.value, type: type.value }))
+function go(key: string, q: Record<string, string> = {}, global = false) {
+  router.push({ path: path(key), query: { ...(global ? {} : base.value), ...q } })
+}
+const assets = computed(() =>
+  d.value.assets.filter(
+    (a) =>
+      (!town.value || a.town === town.value) &&
+      (!grid.value || groups.value.some((g) => g.id === a.grid && g.name === grid.value)) &&
+      (!type.value || a.type === type.value),
+  ),
+)
+const at = (m: string) => summary(d.value, assets.value, m, s.now)
+const current = computed(() => at(month.value)),
+  overall = computed(() => at(''))
 const cards = computed(() => {
-  const a = v.value.assets,
-    homes = a.filter((x) => x.type === '公租房'),
-    occupied = homes.filter((x) => !x.disabled && x.state === '已入住')
-  const residents = db.value.users.filter((u) => u.role === '群众')
-  const b = m.value
+  const m = current.value,
+    a = assets.value,
+    regional = towns.value.filter((t) => !town.value || town.value === t)
   return [
     {
-      label: '房屋总数',
-      value: homes.length,
-      icon: House,
-      link: 'assets',
-      hint: '全部物业资产 ' + a.length + ' 处',
-      color: 'blue',
+      label: '管理乡镇',
+      value: regional.length,
+      icon: Landmark,
+      hint: regional.filter((t) => headOf(d.value, t)).length + ' 名乡镇负责人',
+      link: 'leaders',
+      params: { town: town.value },
     },
     {
-      label: '入住户数',
-      value: new Set(occupied.map((x) => x.owner)).size,
-      icon: Building,
-      link: 'assets',
-      hint: '已入住房屋 ' + occupied.length + ' 套',
-      color: 'teal',
+      label: '在用网格',
+      value: groups.value.filter((g) => !grid.value || g.name === grid.value).length,
+      icon: Layers3,
+      hint: overall.value.waiting + ' 件问题待处理',
+      link: 'grids',
+      params: { town: town.value, grid: grid.value, status: '启用' },
     },
     {
-      label: '住户总数',
-      value: residents.length,
+      label: '物业资产',
+      value: m.total,
+      icon: Building2,
+      hint: '公租房 ' + a.filter((x) => x.type === '公租房').length + ' · 空置 ' + m.empty,
+      link: 'assets',
+      params: base.value,
+    },
+    {
+      label: '收费对象',
+      value: new Set(a.map((x) => x.owner)).size,
       icon: UsersRound,
+      hint: '本期待缴 ' + m.homes + ' 户',
       link: 'people',
-      hint: '含商户及园区责任人',
-      color: 'violet',
+      params: base.value,
     },
     {
-      label: '待处理报修工单',
-      value: v.value.jobs.filter((j) => j.stage !== '已完成').length,
-      icon: Wrench,
-      link: 'jobs',
-      hint: '全部未完成工单',
-      color: 'orange',
-    },
-    {
-      label: '本期应收金额',
-      value: money(b.due),
+      label: '本期应收',
+      value: money(m.due),
       icon: ReceiptText,
-      link: 'bills',
       hint: month.value + ' 账期',
-      color: 'blue',
+      link: 'bills',
+      params: { ...base.value, month: month.value },
     },
     {
-      label: '已收金额',
-      value: money(b.received),
+      label: '本期实收',
+      value: money(m.received),
       icon: Wallet,
+      hint: '线下 ' + money(m.offline),
       link: 'paid',
-      hint: '已核销物业费',
-      color: 'teal',
+      params: { ...base.value, month: month.value },
     },
     {
-      label: '待缴金额',
-      value: money(b.due - b.received),
+      label: '本期待收',
+      value: money(m.due - m.received),
       icon: Clock3,
+      hint: '其中逾期 ' + money(m.debt),
       link: 'unpaid',
-      hint: '其中逾期 ' + money(b.debt),
-      color: 'orange',
+      params: { ...base.value, month: month.value },
     },
     {
-      label: '物业费收缴率',
-      value: b.ratio,
+      label: '收缴率',
+      value: m.ratio,
       icon: ChartPie,
-      link: 'estateStats',
-      hint: '实收金额 / 应收金额',
-      color: 'violet',
+      hint: '历期欠费 ' + money(m.past),
+      link: 'analysis',
+      params: { ...base.value, month: month.value },
     },
   ]
 })
-const trend = computed(() =>
-  months.value
-    .filter((x) => x <= month.value)
-    .slice(0, 6)
-    .reverse()
-    .map((x) => ({ x, ...metrics(v.value, '', x, s.now) })),
-)
-const top = computed(() => Math.max(100, ...trend.value.map((x) => Math.ceil(x.due / 40000) * 40000)))
-const series = [
-  { key: 'due', title: '应收', color: '#3282f6' },
-  { key: 'received', title: '实收', color: '#08b49e' },
-] as const
-const x = (i: number) => (trend.value.length === 1 ? 300 : 12 + (i * 576) / (trend.value.length - 1))
-const y = (amount: number) => 184 - (amount / top.value) * 174
-const ring = computed(() => {
-  const b = m.value,
-    first = b.due ? (b.received / b.due) * 100 : 0,
-    last = b.due ? 100 - (b.debt / b.due) * 100 : 0
-  return b.due
-    ? 'conic-gradient(#347ff4 ' + first + '%,#0cb9a1 ' + first + '% ' + last + '%,#ffac45 ' + last + '%)'
-    : '#e7edf6'
+const tasks = computed(() => {
+  const db = d.value
+  return [
+    ['县级上报', db.issues.filter((i) => i.state === '已上报县级').length, 'issues', '已上报县级'],
+    ['绑定待审', db.bindings.filter((b) => b.state === '待核验').length, 'bindings', '待核验'],
+    ['等待派单', db.jobs.filter((j) => j.stage === '待派发').length, 'jobs', '待派发'],
+    ['完工待审', db.jobs.filter((j) => j.stage === '待审核').length, 'jobs', '待审核'],
+    ['已超预计', db.jobs.filter((j) => delayed(j, s.now)).length, 'jobs', ''],
+    [
+      '对账差异',
+      db.payments.filter((p) => p.checked === '金额差异' && !p.refunded).length,
+      'payments',
+      '金额差异',
+    ],
+    ...['异常', '离线'].map(
+      (t) =>
+        [
+          '设备' + t,
+          directory(db).devices.filter((u) => !u.disabled && u.state === t).length,
+          'devices',
+          t,
+        ] as const,
+    ),
+  ] as const
 })
-const estates = computed(() =>
-  Array.from(new Set(v.value.assets.map((a) => a.estate)))
-    .map((estate) => ({
-      estate,
-      ...metrics(
-        { ...v.value, assets: v.value.assets.filter((a) => a.estate === estate) },
-        '',
-        month.value,
-        s.now,
-      ),
-    }))
-    .sort((a, b) => b.received - a.received),
-)
 const activity = computed(() =>
   [
-    ...db.value.audit.map((a) => ({ name: a.by + ' · ' + a.action, time: a.time })),
-    ...db.value.jobs.flatMap((j) =>
-      j.history.map((h) => ({ name: j.id + ' · ' + h.action, time: h.time })),
-    ),
-    ...db.value.events.map((e) => ({ name: e.a + ' · ' + e.result, time: e.time })),
+    ...d.value.audit,
+    ...d.value.jobs.map((j) => ({
+      time: j.history.at(-1)!.time,
+      by: '维修工单',
+      action: j.kind + ' · ' + j.stage,
+    })),
+    ...d.value.payments.map((p) => ({
+      time: p.time,
+      by: '物业收款',
+      action: (p.channel || '模拟微信') + ' · ' + money(p.amount),
+    })),
   ]
     .sort((a, b) => b.time.localeCompare(a.time))
-    .slice(0, 6),
+    .slice(0, 5),
+)
+const trend = computed(() =>
+  months.value
+    .filter((t) => t <= month.value)
+    .slice(0, 6)
+    .reverse()
+    .map((t) => ({ t, ...at(t) })),
+)
+const peak = computed(() => Math.max(1, ...trend.value.map((b) => b.due)))
+const ratio = (a: number, b: number) => (b ? (100 * a) / b + '%' : '0%')
+const level = ref(grid.value ? '网格' : '乡镇')
+const ranking = computed(() => {
+  const list =
+    level.value === '网格'
+      ? groups.value
+          .filter((g) => !grid.value || grid.value === g.name)
+          .map((g) => ({
+            key: g.id,
+            name: g.name,
+            lead: g.lead,
+            match: (a: (typeof assets.value)[number]) => a.grid === g.id,
+          }))
+      : [...new Set(assets.value.map((a) => (level.value === '乡镇' ? a.town : a.estate)))].map(
+          (name) => ({
+            key: name,
+            name,
+            lead: headOf(d.value, assets.value.find((a) => a.town === name || a.estate === name)!.town)
+              ?.name,
+            match: (a: (typeof assets.value)[number]) =>
+              (level.value === '乡镇' ? a.town : a.estate) === name,
+          }),
+        )
+  return list
+    .map((r) => ({ ...r, ...summary(d.value, assets.value.filter(r.match), month.value, s.now) }))
+    .sort((a, b) => b.past - a.past)
+})
+function area(n: string) {
+  return { [level.value === '乡镇' ? 'town' : level.value === '网格' ? 'grid' : 'estate']: n }
+}
+const mix = computed(() =>
+  ['公租房', '商铺', '园区'].map((t) => ({
+    t,
+    ...summary(
+      d.value,
+      assets.value.filter((a) => a.type === t),
+      month.value,
+      s.now,
+    ),
+  })),
 )
 </script>
 <template>
-  <div class="period">
-    <select aria-label="统计账期" v-model="month">
-      <option v-for="t in months" :value="t">{{ t }} 账期</option>
-    </select>
-  </div>
-  <div class="kpis">
-    <button
-      v-for="(item, i) in cards"
-      :key="item.label"
-      class="panel"
-      @click="
-        $router.push({
-          path: path(item.link),
-          query:
-            i >= 4
-              ? { month }
-              : i === 0
-                ? { type: '公租房' }
-                : i === 1
-                  ? { type: '公租房', status: '已入住' }
-                  : i === 3
-                    ? { open: '1' }
-                    : {},
-        })
-      "
-    >
-      <span class="k-icon" :class="item.color"><component :is="item.icon" :size="22" /></span>
-      <span>{{ item.label }}</span><strong>{{ item.value }}</strong
-      ><small>{{ item.hint }}</small>
-    </button>
-  </div>
-  <div class="charts">
-    <div class="panel">
-      <h2>
-        物业费收缴趋势<span class="legend"
-          ><span v-for="l in series"><i :style="{ background: l.color }" />{{ l.title }}</span></span
-        >
-      </h2>
-      <div class="plot">
-        <div class="axis" v-for="i in 5" :style="{ top: (i - 1) * 25 + '%' }">
-          <span>{{ ((top * (5 - i)) / 400).toLocaleString() }}</span>
-        </div>
-        <svg viewBox="0 0 600 194" preserveAspectRatio="none" aria-label="按月应收与实收金额（元）">
-          <g v-for="l in series" :key="l.key">
-            <defs>
-              <linearGradient :id="l.key" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" :stop-color="l.color" stop-opacity=".19" />
-                <stop offset="100%" :stop-color="l.color" stop-opacity=".01" />
-              </linearGradient>
-            </defs>
-            <polygon
-              v-if="trend.length > 1"
-              :points="'12,184 ' + trend.map((a, i) => x(i) + ',' + y(a[l.key])).join(' ') + ' 588,184'"
-              :fill="'url(#' + l.key + ')'"
-            />
-            <polyline
-              :points="trend.map((a, i) => x(i) + ',' + y(a[l.key])).join(' ')"
-              fill="none"
-              :stroke="l.color"
-              stroke-width="3"
-              vector-effect="non-scaling-stroke"
-            />
-          </g>
-        </svg>
-        <div v-for="(a, i) in trend" class="marker" :style="{ left: x(i) / 6 + '%' }">
-          <b>{{ a.x }}</b><i
-            v-for="l in series"
-            :style="{ top: (y(a[l.key]) - 10) / 1.74 + '%', borderColor: l.color }"
-          />
-          <div>{{ a.x }}<br />应收 {{ money(a.due) }}<br />实收 {{ money(a.received) }}</div>
+  <div class="board">
+    <div class="filters">
+      <MapPin :size="16" /><strong>{{ analysis ? '账期与收费范围' : '县域管理概况' }}</strong>
+      <select aria-label="乡镇" v-model="town" @change="grid = ''">
+        <option value="">全县乡镇</option>
+        <option v-for="t in towns">{{ t }}</option>
+      </select>
+      <select aria-label="网格" v-model="grid">
+        <option value="">全部网格</option>
+        <option v-for="g in groups">{{ g.name }}</option>
+      </select>
+      <select aria-label="物业类型" v-model="type">
+        <option value="">全部物业</option>
+        <option v-for="t in ['公租房', '商铺', '园区']">{{ t }}</option>
+      </select>
+      <select aria-label="账期" v-model="month">
+        <option v-for="t in months">{{ t }}</option>
+      </select>
+    </div>
+    <div class="kpis">
+      <button
+        class="panel"
+        v-for="c in cards.slice(analysis ? 4 : 0)"
+        @click="router.push({ path: path(c.link), query: c.params })"
+      >
+        <span>{{ c.label }}</span
+        ><b><component :is="c.icon" :size="20" /></b><strong>{{ c.value }}</strong
+        ><small>{{ c.hint }}</small>
+      </button>
+    </div>
+    <div class="pair">
+      <div class="panel" style="overflow-x: auto">
+        <h2>
+          物业费收缴趋势 <small><i /> 应收　<i class="green" /> 实收　 ·　元</small>
+        </h2>
+        <div class="chart" :style="{ minWidth: trend.length * 120 + 'px' }">
+          <button v-for="r in trend" @click="go('bills', { month: r.t })">
+            <div v-for="v in [r.due, r.received]" :style="{ height: ratio(v, peak) }">
+              <small>{{ money(v).slice(1) }}</small>
+            </div>
+            <span>{{ r.t }}</span>
+          </button>
         </div>
       </div>
-    </div>
-    <div class="panel">
-      <h2>收费状态分布<small>按金额</small></h2>
-      <div class="distribution">
-        <div class="donut" :style="{ background: ring }">
-          <div>
-            <strong>{{ m.ratio }}</strong>收缴率
-          </div>
-        </div>
-        <div class="breakdown">
+      <div class="panel">
+        <h2>
+          收款构成
+          <button class="blue" @click="go('debt', { before: month })">
+            历期欠费 <ChevronRight :size="13" />
+          </button>
+        </h2>
+        <div class="split">
           <div
-            v-for="[name, amount, color] in [
-              ['已收', m.received, '#347ff4'],
-              ['未到期', m.due - m.received - m.debt, '#0cb9a1'],
-              ['已逾期', m.debt, '#ffac45'],
-            ] as const"
+            class="donut"
+            :style="{
+              background:
+                'conic-gradient(#267cec ' +
+                ratio(current.online, current.due) +
+                ',#13b29b 0 ' +
+                ratio(current.received, current.due) +
+                ',#e9eef6 0)',
+            }"
           >
-            <i :style="{ background: color }" />{{ name }}<b>{{ money(amount) }}</b>
+            <div>
+              <strong>{{ current.ratio }}</strong
+              ><small>收缴率</small>
+            </div>
+          </div>
+          <div>
+            <button
+              v-for="(v, k) in {
+                线上缴费: current.online,
+                线下收款: current.offline,
+                本期待收: current.due - current.received,
+              }"
+              @click="
+                go(k === '本期待收' ? 'unpaid' : 'paid', {
+                  month,
+                  channel: k === '本期待收' ? '' : k.slice(0, 2),
+                })
+              "
+            >
+              <i />{{ k }}<b>{{ money(v) }}</b>
+            </button>
           </div>
         </div>
       </div>
     </div>
-  </div>
-  <div class="bottom">
-    <div class="panel">
-      <h2>
-        各小区收费情况<button @click="$router.push(path('estateStats'))">
-          <ArrowUpRight :size="18" />
-        </button>
-      </h2>
-      <div class="progress" v-for="a in estates">
-        <span>{{ a.estate }}</span>
-        <div><i :style="{ width: a.due ? a.ratio : '0%' }" /></div>
-        <b>{{ a.ratio }}</b>
-      </div>
-    </div>
-    <div class="panel">
-      <h2>报修工单统计<small>全部账期</small></h2>
-      <div class="columns">
-        <div v-for="stage in steps">
-          <b>{{ v.jobs.filter((j) => j.stage === stage).length }}</b><i
-            :style="{
-              height:
-                (110 * v.jobs.filter((j) => j.stage === stage).length) /
-                  Math.max(1, ...steps.map((k) => v.jobs.filter((j) => j.stage === k).length)) +
-                'px',
-            }"
-          />{{ stage }}
+    <div class="pair">
+      <div class="panel">
+        <h2>
+          区域收缴对比
+          <span class="switch"
+            ><button
+              :class="{ on: level === l }"
+              v-for="l in ['乡镇', '网格', '小区']"
+              @click="level = l"
+            >
+              {{ l }}
+            </button></span
+          >
+        </h2>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>{{ level }}</th>
+                <th>负责人</th>
+                <th>资产</th>
+                <th>本期实收</th>
+                <th>收缴率</th>
+                <th>历期欠费</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in ranking">
+                <td>
+                  <button
+                    class="blue"
+                    @click="
+                      level === '网格' ? go('grids', { id: r.key }, true) : go('assets', area(r.name))
+                    "
+                  >
+                    {{ r.name }}
+                  </button>
+                </td>
+                <td>{{ r.lead }}</td>
+                <td>{{ r.total }}</td>
+                <td>
+                  <button @click="go('paid', { ...area(r.name), month })">
+                    {{ money(r.received) }}
+                  </button>
+                </td>
+                <td>
+                  <em><i :style="{ width: ratio(r.received, r.due) }" /></em>{{ r.ratio }}
+                </td>
+                <td>
+                  <button class="arrears" @click="go('debt', { ...area(r.name), before: month })">
+                    {{ money(r.past) }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
+      <div class="panel" v-if="!analysis">
+        <h2>县级待办 <small>全县 · 不限账期</small></h2>
+        <div class="todo">
+          <button
+            v-for="[name, n, key, status] in tasks"
+            @click="go(key, status ? { status } : { delay: '已超预计时间' }, true)"
+          >
+            {{ name }}<b :class="{ hot: n }">{{ n }}</b
+            ><ChevronRight :size="14" />
+          </button>
+        </div>
+      </div>
+      <div v-else class="panel">
+        <h2>分类收缴率 <small>本期应收</small></h2>
+        <button v-for="r in mix" class="dist" @click="go('bills', { month, type: r.t })">
+          {{ r.t }} <em><i :style="{ width: ratio(r.received, r.due) }" /></em>{{ r.ratio }}
+          <b>{{ money(r.due) }}</b>
+        </button>
+      </div>
     </div>
-    <div class="panel">
-      <h2>最近业务动态</h2>
-      <div class="event" v-for="a in activity">
-        <span :title="a.name">{{ a.name }}</span><small>{{ a.time.slice(5) }}</small>
+    <div class="pair">
+      <div class="panel">
+        <h2>网格运行 <small>当前范围 · 不限账期</small></h2>
+        <div class="summary">
+          <button
+            v-for="[title, v, k] in [
+              ['在办维修', overall.open, 'jobs'],
+              ['待处理问题', overall.waiting, 'issues'],
+              ['访客预约', overall.requests, 'visits'],
+              ['通行核验', overall.checks, 'logs'],
+            ]"
+            @click="go(String(k), ['jobs', 'issues'].includes(String(k)) ? { open: '1' } : {})"
+          >
+            {{ title }} <ArrowUpRight :size="13" /><strong>{{ v }}</strong>
+          </button>
+        </div>
+        <div v-for="x in mix" class="dist">
+          {{ x.t }} <em><i :style="{ width: ratio(x.total, current.total) }" /></em>
+          {{ x.total }} 处　空置 {{ x.empty }}
+        </div>
+      </div>
+      <div class="panel">
+        <h2>最近业务动态 <button class="blue" @click="go('audit', {}, true)">全县日志 ›</button></h2>
+        <div class="activity" v-for="a in activity">
+          <i />{{ a.by }} · {{ a.action }} <small>{{ a.time.slice(5) }}</small>
+        </div>
+        <p v-if="!activity.length">暂无操作记录</p>
       </div>
     </div>
   </div>
 </template>
 <style scoped>
-.period {
-  position: absolute;
-  right: 120px;
-  top: 33px;
+.board,
+.kpis,
+.pair,
+.todo,
+.summary {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.filters,
+.split,
+.activity,
+.dist {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.filters strong {
+  margin-right: auto;
+}
+.filters svg {
+  color: #1377dc;
+}
+.pc .filters select {
+  max-width: 180px;
+  padding: 6px 10px;
 }
 .kpis,
-.charts,
-.bottom {
-  display: grid;
-  gap: 18px;
+.summary {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin-bottom: 18px;
 }
-.kpis button {
+.kpis button,
+.summary button {
   text-align: left;
   position: relative;
-  transition: 0.18s;
-  color: #56677e;
+  color: #586f89;
+  --tone: #277def;
+}
+.pc .kpis button {
+  padding: 15px 18px;
+}
+.kpis button:nth-child(4n + 2) {
+  --tone: #009e87;
+}
+.kpis button:nth-child(4n + 3) {
+  --tone: #d78218;
+}
+.kpis button:nth-child(4n) {
+  --tone: #6258d8;
+}
+.kpis b {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  border-radius: 10px;
+  padding: 9px;
+  display: grid;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, white);
+}
+.kpis strong,
+.summary strong {
+  display: block;
+  font-size: 1.78em;
+  line-height: 1.55;
+  color: #162e4e;
 }
 .kpis button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 5px 18px #1b45641a;
+  border-color: var(--tone);
 }
-.kpis strong {
-  display: block;
-  overflow-wrap: anywhere;
-  line-height: 1.3;
-  font-size: 2em;
-  color: #16263e;
-  margin: 10px 0 5px;
-  letter-spacing: -0.6px;
+.kpis button:last-child strong {
+  color: #008b77;
 }
-.k-icon {
-  position: absolute;
-  right: 18px;
-  top: 18px;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  display: grid;
-  place-items: center;
-  background: #eaf3ff;
+.pair {
+  grid-template-columns: minmax(0, 1.64fr) minmax(370px, 1fr);
 }
-.teal {
-  color: #04a890;
-  background: #dff9f3;
-}
-.orange {
-  color: #f39926;
-  background: #fff3e2;
-}
-.violet {
-  color: #8066df;
-  background: #f0ecff;
-}
-.charts {
-  grid-template-columns: 1.65fr 1fr;
-}
-.bottom {
-  grid-template-columns: 1.1fr 1fr 1.05fr;
-}
-.legend,
-.legend span,
-.breakdown div,
-.event,
-.progress,
-.columns,
-.distribution {
+.pc h2 .blue {
+  font-size: 0.8em;
+  font-weight: 400;
   display: flex;
   align-items: center;
 }
-.legend,
-.breakdown {
-  font-size: 13px;
-  font-weight: 400;
-  color: #5b6d85;
-  gap: 20px;
-}
-.legend i,
-.breakdown i {
+i {
   display: inline-block;
   width: 9px;
   height: 9px;
-  border-radius: 50%;
-  margin-right: 8px;
+  border-radius: 3px;
+  background: #267cec;
 }
-.plot {
-  margin: 32px 25px 34px 50px;
-  height: clamp(158px, 19vh, 240px);
+.green,
+.split button:nth-child(2) i {
+  background: #13b29b;
+}
+.split button:last-child i {
+  background: #dce4f1;
+}
+.chart {
+  height: 130px;
+  margin: 42px 0 28px;
+  display: flex;
+  background: repeating-linear-gradient(to top, #e9eff7 0 1px, transparent 1px 25%);
+}
+.chart button {
   position: relative;
+  display: flex;
+  justify-content: center;
+  flex: 1;
+  gap: 6px;
+  align-items: end;
+  border-bottom: 1px solid #dce6f0;
 }
-.plot svg {
+.chart button:hover {
+  background: #267cec09;
+}
+.chart div {
+  background: linear-gradient(#237df0, #70b4fb);
+  width: 20%;
+  max-width: 58px;
+  position: relative;
+  border-radius: 5px 5px 0 0;
+}
+.chart div + div {
+  background: linear-gradient(#0bb19b, #58cfbf);
+}
+.chart small,
+.chart span {
   position: absolute;
-  top: -5.75%;
-  height: 111.5%;
-  width: 100%;
-  overflow: visible;
-}
-.axis {
-  width: 100%;
-  position: absolute;
-  border-bottom: 1px dashed #e1e8f2;
-}
-.axis span,
-.marker b {
-  position: absolute;
-  white-space: nowrap;
-  color: #7e90a6;
-  font-weight: 400;
-  font-size: 12px;
-}
-.axis span {
-  right: 102%;
-  transform: translateY(-50%);
-}
-.marker {
-  position: absolute;
-  width: 50px;
-  height: 100%;
-  transform: translateX(-50%);
-  text-align: center;
-}
-.marker b {
-  top: calc(100% + 12px);
   left: 50%;
   transform: translateX(-50%);
-}
-.marker i {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  border: 2px solid;
-  border-radius: 50%;
-  background: white;
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
-.marker div {
-  display: none;
-  position: absolute;
-  bottom: 30%;
-  left: 0;
-  background: #17314ae8;
-  color: white;
-  padding: 10px;
+  bottom: 100%;
   white-space: nowrap;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.8;
-  z-index: 1;
+  font-size: 0.85em;
+  color: #48617e;
 }
-.marker:last-child div {
+.chart span {
+  bottom: -26px;
+}
+.chart div:first-child small {
   left: auto;
   right: 0;
+  transform: none;
 }
-.marker:hover div {
-  display: block;
+.chart div + div small {
+  left: 0;
+  transform: none;
 }
-.distribution {
-  justify-content: space-evenly;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin: 26px 0 0;
-  min-height: calc(clamp(158px, 19vh, 240px) + 30px);
+.split {
+  min-height: 190px;
+  justify-content: space-around;
+  gap: 16px;
 }
-.donut {
-  width: clamp(140px, 12vw, 218px);
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
+.donut,
 .donut div {
-  background: white;
-  width: 77%;
   border-radius: 50%;
-  aspect-ratio: 1;
   display: grid;
   place-content: center;
   text-align: center;
-  color: #8897ae;
-  font-size: 13px;
+}
+.donut {
+  width: 136px;
+  height: 136px;
+}
+.donut div {
+  width: 103px;
+  height: 103px;
+  background: white;
 }
 .donut strong {
-  color: #182c45;
-  font-size: 1.7em;
+  font-size: 1.34em;
 }
-.breakdown b {
-  margin-left: auto;
-  padding-left: 10px;
-  color: #243b54;
-}
-.breakdown div {
-  line-height: 2.8;
-}
-.progress,
-.event {
-  gap: 10px;
-  margin-top: 17px;
-  font-size: 0.92em;
-}
-.progress span {
-  width: 5em;
-}
-.progress div {
+.split > div + div {
   flex: 1;
-  background: #eff4f9;
+  max-width: 275px;
+}
+.split button,
+.todo button {
+  display: flex;
+  gap: 7px;
+  white-space: nowrap;
+  align-items: center;
+  width: 100%;
+  padding: 9px 0;
+  color: #5b7089;
+}
+.split b,
+.todo b {
+  margin-left: auto;
+  color: #203756;
+}
+.switch {
+  display: flex;
+  gap: 4px;
+}
+.switch button {
+  font-size: 0.82em;
+  font-weight: 400;
+  padding: 4px 10px;
+  color: #657893;
   border-radius: 5px;
 }
-.progress i {
-  height: 8px;
-  display: block;
-  border-radius: 5px;
-  background: linear-gradient(90deg, #2897ee, #19bea6);
+.switch .on {
+  background: #e5f1ff;
+  color: #136ddd;
 }
-.progress b {
-  width: 5em;
-  text-align: right;
-  font-weight: 500;
+.scroll {
+  overflow: auto;
+  max-height: 320px;
+  margin-top: 16px;
 }
-.columns {
-  justify-content: space-around;
-  align-items: end;
-  margin-top: 20px;
-  height: 155px;
-  font-size: 0.85em;
+table {
+  width: 100%;
   white-space: nowrap;
+  text-align: left;
+  border-collapse: collapse;
+  font-size: 0.95em;
 }
-.columns div {
-  text-align: center;
+td,
+th {
+  padding: 12px 9px;
+  border-bottom: 1px solid #ecf0f5;
 }
-.columns i {
-  display: block;
-  background: #5099fa;
-  margin: 6px auto;
-  border-radius: 4px 4px 0 0;
-  width: 18px;
+th {
+  background: #f5f8fc;
+  color: #596e88;
 }
-.columns div:last-child i {
-  background: #06b39f;
+.arrears,
+.todo .hot {
+  color: #bf611b;
 }
-.event {
-  justify-content: space-between;
-  margin-top: 11px;
+em {
+  background: #e8eef6;
+  display: inline-flex;
+  width: 54px;
+  height: 6px;
+  border-radius: 6px;
+  margin-right: 7px;
 }
-.event span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+em i {
+  background: #13b29b;
+  height: 100%;
 }
-.event small {
-  flex: none;
+.todo {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px 20px;
+  margin-top: 10px;
+}
+.todo button {
+  border-bottom: 1px solid #edf2f8;
+}
+.summary {
+  margin: 14px 0;
+  gap: 8px;
+}
+.summary button {
+  background: #f5f9fd;
+  padding: 12px;
+  border-radius: 6px;
+}
+.summary strong {
+  font-size: 1.3em;
+}
+.activity,
+.dist {
+  color: #526981;
+  margin: 14px 0;
+  width: 100%;
+}
+.activity small {
+  margin-left: auto;
+}
+.dist em {
+  flex: 1;
+}
+.pc button.dist {
+  margin: 23px 0;
 }
 @media (max-width: 1290px) {
-  .period {
-    top: 29px;
+  .pair {
+    grid-template-columns: minmax(0, 1.55fr) minmax(354px, 1fr);
   }
-  .kpis strong {
-    font-size: 1.7em;
+  .kpis b {
+    padding: 6px;
   }
-  .k-icon {
-    width: 30px;
-    height: 30px;
-    right: 13px;
-    top: 14px;
+  .donut {
+    width: 120px;
+    height: 120px;
   }
-  .charts {
-    grid-template-columns: 1.5fr 1fr;
-  }
-  .bottom {
-    grid-template-columns: 1fr 1fr;
-  }
-  .bottom .panel:last-child {
-    grid-column: 1/-1;
-  }
-  .distribution {
+  .split {
     gap: 8px;
   }
-}
-@media (max-width: 1050px) {
-  .kpis {
-    grid-template-columns: 1fr 1fr;
+  em {
+    width: 32px;
   }
-  .charts,
-  .bottom {
+}
+@media (max-width: 1100px) {
+  .pair {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-@media (max-width: 620px) {
   .kpis {
-    grid-template-columns: 1fr;
-  }
-  .period {
-    position: static;
-    margin-bottom: 10px;
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 </style>

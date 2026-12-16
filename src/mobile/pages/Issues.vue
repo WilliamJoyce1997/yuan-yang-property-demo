@@ -113,6 +113,6 @@ function convert(id: string) {
       >
     </section>
     <div v-if="!issues.length" class="empty">暂无匹配问题</div>
-    <div class="tip">核查意见不改写租赁和账务数据。上报县级后保留待处理记录。</div></template
+    <div class="tip">核查意见不改写租赁和账务数据。上报县级后可在此查看处理进度。</div></template
   >
 </template>
